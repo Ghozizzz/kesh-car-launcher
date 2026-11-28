@@ -44,6 +44,8 @@
   <string name="media_music">MUSIC</string>
   <string name="media_nothing_playing">Nothing playing</string>
   <string name="media_tap_to_open">Tap to open the player</string>
+  <string name="media_bluetooth">Bluetooth audio</string>
+  <string name="media_bluetooth_hint">Use the buttons to control the phone</string>
   <string name="media_need_access">See what\'s playing</string>
   <string name="media_tap_to_allow">Tap to allow notification access</string>
   <string name="media_playing">PLAYING · %s</string>

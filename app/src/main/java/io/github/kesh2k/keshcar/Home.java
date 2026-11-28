@@ -999,10 +999,10 @@ public class Home extends Activity {
     ctrls.addView(bNext, new LinearLayout.LayoutParams(dp(58), dp(58)));
     col.addView(ctrls);
 
-    bPrev.setOnClickListener(v -> { if (ctl != null) ctl.getTransportControls().skipToPrevious(); });
-    bNext.setOnClickListener(v -> { if (ctl != null) ctl.getTransportControls().skipToNext(); });
+    bPrev.setOnClickListener(v -> { if (ctl != null) ctl.getTransportControls().skipToPrevious(); else systemKey(android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS); });
+    bNext.setOnClickListener(v -> { if (ctl != null) ctl.getTransportControls().skipToNext(); else systemKey(android.view.KeyEvent.KEYCODE_MEDIA_NEXT); });
     bPlay.setOnClickListener(v -> {
-      if (ctl == null) { resumeLast(); return; }
+      if (ctl == null) { if (btAudio()) systemKey(android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE); else resumeLast(); return; }
       PlaybackState s = ctl.getPlaybackState();
       if (s != null && s.getState() == PlaybackState.STATE_PLAYING) ctl.getTransportControls().pause();
       else ctl.getTransportControls().play();
@@ -2332,6 +2332,25 @@ public class Home extends Activity {
     }
   }
 
+  /** True while the head unit is routing Bluetooth (A2DP) audio, e.g. a phone streaming music. */
+  @SuppressWarnings("deprecation")
+  boolean btAudio() {
+    try { return ((android.media.AudioManager) getSystemService(AUDIO_SERVICE)).isBluetoothA2dpOn(); }
+    catch (Exception e) { return false; }
+  }
+
+  /**
+   * No media session to control (typical for the head unit's own Bluetooth music app, which does not publish one):
+   * sends the system media key, the same path as the steering-wheel buttons, so the Bluetooth player reacts.
+   */
+  void systemKey(int code) {
+    android.media.AudioManager am = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+    try {
+      am.dispatchMediaKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, code));
+      am.dispatchMediaKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, code));
+    } catch (Exception ignored) {}
+  }
+
   void stopMedia() {
     try { msm.removeOnActiveSessionsChangedListener(sessions); } catch (Exception ignored) {}
     if (ctl != null) ctl.unregisterCallback(ctlCb);
@@ -2381,8 +2400,9 @@ public class Home extends Activity {
       shownKey = null;
       if (!noMediaAccess && showSaved()) return;
       mApp.setText(R.string.media_music);
-      mTitle.setText(noMediaAccess ? R.string.media_need_access : R.string.media_nothing_playing);
-      mArtist.setText(noMediaAccess ? R.string.media_tap_to_allow : R.string.media_tap_to_open);
+      boolean bt = !noMediaAccess && btAudio();
+      mTitle.setText(noMediaAccess ? R.string.media_need_access : bt ? R.string.media_bluetooth : R.string.media_nothing_playing);
+      mArtist.setText(noMediaAccess ? R.string.media_tap_to_allow : bt ? R.string.media_bluetooth_hint : R.string.media_tap_to_open);
       mArt.setImageDrawable(new Note());
       mArt.setPadding(dp(50), dp(50), dp(50), dp(50));
       mBg.setImageDrawable(null);
