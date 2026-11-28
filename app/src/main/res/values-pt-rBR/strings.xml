@@ -79,6 +79,11 @@
 
   <!-- ajustes -->
   <string name="settings">Ajustes</string>
+  <string name="settings_panel">PAINEL DE MÚSICA (O MAPA FICA COM O RESTO)</string>
+  <string name="panel_auto">Automático</string>
+  <string name="panel_medium">Médio</string>
+  <string name="panel_small">Pequeno</string>
+  <string name="panel_hidden">Oculto</string>
   <string name="settings_units">VELOCIDADE E DISTÂNCIA</string>
   <string name="units_metric">km/h · km</string>
   <string name="units_imperial">mph · milhas</string>
