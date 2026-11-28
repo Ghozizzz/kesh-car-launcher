@@ -3,6 +3,14 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.1.1] - 2026-11-28
+
+### Fixed
+- **Bluetooth music**: head units' own Bluetooth player usually publishes no media session, so the card showed
+  "Nothing playing" and the buttons did nothing. Now, while Bluetooth audio is active, the card says
+  "Bluetooth audio" and play/pause, previous and next send the system media keys (the same path as the steering-wheel
+  buttons), which controls the phone through AVRCP.
+
 ## [1.1.0] - 2026-11-22
 
 ### Added

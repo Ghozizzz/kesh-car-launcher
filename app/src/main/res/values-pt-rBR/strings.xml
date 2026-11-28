@@ -41,6 +41,8 @@
   <string name="media_music">MÚSICA</string>
   <string name="media_nothing_playing">Nada tocando</string>
   <string name="media_tap_to_open">Toque para abrir o player</string>
+  <string name="media_bluetooth">Áudio Bluetooth</string>
+  <string name="media_bluetooth_hint">Use os botões para controlar o celular</string>
   <string name="media_need_access">Veja o que está tocando</string>
   <string name="media_tap_to_allow">Toque para permitir o acesso às notificações</string>
   <string name="media_playing">TOCANDO · %s</string>

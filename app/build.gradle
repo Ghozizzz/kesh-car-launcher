@@ -12,8 +12,8 @@ android {
     applicationId 'io.github.kesh2k.keshcar'
     minSdk 24
     targetSdk 30
-    versionCode 3
-    versionName '1.1.0'
+    versionCode 4
+    versionName '1.1.1'
   }
   compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
   if (ks) {
