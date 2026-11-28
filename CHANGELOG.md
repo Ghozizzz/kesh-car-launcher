@@ -3,6 +3,16 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.2.0] - 2026-11-28
+
+### Changed
+- **The map gets more of the screen**: the music panel no longer has a fixed 470 dp width. It now takes at most 25 %
+  of the screen width (on a 1600×720 unit at hdpi it used to take more than half), and the quick tiles, artwork and
+  buttons shrink to fit short screens, so play/pause, previous and next always stay visible.
+
+### Added
+- **Music panel size** in Settings: Auto, Medium, Small or Hidden (map only).
+
 ## [1.1.1] - 2026-11-28
 
 ### Fixed

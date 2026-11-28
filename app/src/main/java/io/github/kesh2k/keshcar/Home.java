@@ -245,6 +245,7 @@ public class Home extends Activity {
     LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(dp(470), -1);
     rp.leftMargin = dp(14);
     main.addView(right, rp);
+    rightPanel = right;
     quick = glassBg(dp(26));
     quick.setOrientation(LinearLayout.HORIZONTAL);
     quick.setGravity(Gravity.CENTER);
@@ -253,7 +254,79 @@ public class Home extends Activity {
     LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(-1, 0, 1);
     mlp.topMargin = dp(14);
     right.addView(buildMedia(), mlp);
+    panelSize = getSharedPreferences("home", MODE_PRIVATE).getInt("panel_size", PANEL_AUTO);
+    root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+      if (r - l != or - ol || b - t != ob - ot) ui.post(this::fitPanel);
+    });
     return root;
+  }
+
+  // ---------- right panel size (map gets the rest) ----------
+
+  static final int PANEL_AUTO = -1, PANEL_HIDDEN = 0;
+  /** Settings choices: auto, then the panel's share of the screen width in % (0 = hidden, map only). */
+  static final int[] PANEL_CHOICES = {PANEL_AUTO, 32, 20, PANEL_HIDDEN};
+  int panelSize = PANEL_AUTO;
+  LinearLayout rightPanel, mCol;
+  View mTimes;
+
+  void setPanelSize(int v) {
+    panelSize = v;
+    getSharedPreferences("home", MODE_PRIVATE).edit().putInt("panel_size", v).apply();
+    fitPanel();
+  }
+
+  /**
+   * Sizes the right panel from the real screen instead of fixed dp: on wide, short screens (e.g. 1600×720 at
+   * hdpi) the old 470 dp panel took more than half of the width and the music controls fell off the bottom.
+   * Auto = at most 470 dp and 25 % of the width; the quick tiles and the artwork shrink to fit the height, and on
+   * very short screens the artwork is hidden so the title and the buttons always show.
+   */
+  void fitPanel() {
+    if (root == null || rightPanel == null) return;
+    int w = root.getWidth(), h = root.getHeight();
+    if (w == 0 || h == 0) return;
+    LinearLayout.LayoutParams rp = (LinearLayout.LayoutParams) rightPanel.getLayoutParams();
+    if (panelSize == PANEL_HIDDEN) {
+      rightPanel.setVisibility(View.GONE);
+      return;
+    }
+    rightPanel.setVisibility(View.VISIBLE);
+    int pw = panelSize == PANEL_AUTO ? Math.min(dp(470), Math.round(w * 0.25f)) : Math.round(w * panelSize / 100f);
+    pw = Math.max(pw, dp(220));
+    int innerH = h - dp(28);
+    boolean shortScreen = innerH < dp(560);
+    int quickH = shortScreen ? dp(124) : dp(170);
+    int mediaH = innerH - quickH - dp(14);
+    boolean compact = mediaH < dp(330);
+    mApp.setVisibility(compact ? View.GONE : View.VISIBLE);
+    mTimes.setVisibility(compact ? View.GONE : View.VISIBLE);
+    mCol.setPadding(dp(compact ? 16 : 26), dp(compact ? 12 : 22), dp(compact ? 16 : 26), dp(compact ? 10 : 18));
+    // title + artist + bar + controls (+ label and times when not compact) + padding
+    int fixed = dp(compact ? 34 + 22 + 19 + 70 + 22 + 12 : 30 + 34 + 22 + 19 + 26 + 70 + 40 + 12);
+    int art = Math.min(dp(196), Math.min(pw - dp(compact ? 32 : 52), mediaH - fixed));
+    // narrow panel: smaller transport buttons so prev/next are not clipped
+    boolean narrow = pw - dp(compact ? 32 : 52) < dp(240);
+    sizeBtn(bPrev, narrow ? 46 : 58, 0);
+    sizeBtn(bPlay, narrow ? 58 : 70, narrow ? 10 : 22);
+    sizeBtn(bNext, narrow ? 46 : 58, 0);
+    LinearLayout.LayoutParams al = (LinearLayout.LayoutParams) mArt.getLayoutParams();
+    mArt.setVisibility(art < dp(56) ? View.GONE : View.VISIBLE);
+    boolean changed = rp.width != pw || quick.getLayoutParams().height != quickH || (art >= dp(56) && al.width != art);
+    if (!changed) return;
+    rp.width = pw;
+    rightPanel.setLayoutParams(rp);
+    quick.getLayoutParams().height = quickH;
+    quick.requestLayout();
+    if (art >= dp(56)) { al.width = al.height = art; mArt.setLayoutParams(al); }
+  }
+
+  void sizeBtn(View v, int size, int margin) {
+    LinearLayout.LayoutParams l = (LinearLayout.LayoutParams) v.getLayoutParams();
+    if (l.width == dp(size) && l.leftMargin == dp(margin)) return;
+    l.width = l.height = dp(size);
+    l.leftMargin = l.rightMargin = dp(margin);
+    v.setLayoutParams(l);
   }
 
   View buildDock() {
@@ -932,6 +1005,7 @@ public class Home extends Activity {
     col.setGravity(Gravity.CENTER_HORIZONTAL);
     col.setPadding(dp(26), dp(22), dp(26), dp(18));
     c.addView(col, new FrameLayout.LayoutParams(-1, -1));
+    mCol = col;
 
     mArt = new ImageView(this);
     mArt.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -985,6 +1059,7 @@ public class Home extends Activity {
     tp.topMargin = dp(4);
     tp.bottomMargin = dp(6);
     col.addView(times, tp);
+    mTimes = times;
 
     LinearLayout ctrls = new LinearLayout(this);
     ctrls.setGravity(Gravity.CENTER);
@@ -1209,6 +1284,19 @@ public class Home extends Activity {
     ml.leftMargin = dp(10);
     units.addView(mi, ml);
     col.addView(units);
+
+    settingsHead(col, R.string.settings_panel);
+    LinearLayout panel = new LinearLayout(this);
+    int[] labels = {R.string.panel_auto, R.string.panel_medium, R.string.panel_small, R.string.panel_hidden};
+    for (int i = 0; i < PANEL_CHOICES.length; i++) {
+      final int v = PANEL_CHOICES[i];
+      TextView t = choice(getString(labels[i]), panelSize == v);
+      t.setOnClickListener(x -> { setPanelSize(v); fillSettings(); });
+      LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(-2, -2);
+      if (i > 0) pl.leftMargin = dp(10);
+      panel.addView(t, pl);
+    }
+    col.addView(panel);
 
     settingsHead(col, R.string.settings_offline_maps);
     java.util.List<OfflineMaps.Area> areas = OfflineMaps.load(this);
