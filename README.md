@@ -37,10 +37,10 @@ launcher that is slow, cluttered or simply ugly. Kesh Car replaces it with a sin
 - **Now playing** — artwork, title, progress and controls for any app that publishes a media session (Spotify,
   YouTube Music, Deezer, Pocket Casts, radio apps…). Remembers the last track and can resume it when the car starts.
 - **Quick tiles** — Wi-Fi network, connected Bluetooth device and current weather (Open-Meteo, no API key).
-- **Sidebar shortcuts** — six slots, long-press to change. Sensible defaults: Waze, Google Maps, YouTube, Spotify,
+- **Sidebar shortcuts** — five slots, long-press to change. Defaults include Waze, Google Maps, YouTube,
   and the unit's own radio and phone apps when present (Jancar, FYT/SYU, MTCD), falling back to the stock dialer.
-- **"My car" page** — swipe the map sideways to see your car (a clean illustration by default, or your own photo)
-  with GPS trip stats: distance, driving time, top speed and total distance.
+- **Dashboard** — use the top sidebar button to see your car (a clean illustration by default, or your own photo)
+  with GPS trip stats for distance, driving time and top speed, plus a km/L tile for fuel economy. The tile shows a dash until fuel data is available.
 - **App drawer** with every installed app.
 - **Comes back by itself** on Autochips/Jancar units, whose firmware force-closes third-party launchers on power-off.
 - **Languages:** English and Brazilian Portuguese (follows the system language). Speed and distance in **km/h · km or mph · miles** (Settings); temperature in °C.
@@ -93,7 +93,7 @@ adb shell appops set $P SYSTEM_ALERT_WINDOW allow   # optional
 
 ### Using it
 
-- **Swipe the map** quickly sideways (one finger) to open the "My car" page; Back or the dots return to the map.
+- Tap **Navigation** or **Dashboard** at the top of the sidebar to switch the center view. Drag the map to pan it.
   A slow drag or two fingers moves/zooms the map as usual.
 - **Long-press** a sidebar icon to change or remove it; tap the dots grid at the bottom for all apps.
 - **Long-press the clock** to open the system settings.

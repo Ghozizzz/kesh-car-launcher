@@ -28,17 +28,8 @@
   <string name="wifi_no_network">No network</string>
   <string name="bt_none_connected">None connected</string>
   <string name="bt_device">device</string>
-  <string name="weather_searching">searching…</string>
 
   <!-- weather (Open-Meteo WMO codes) -->
-  <string name="weather_clear">Clear</string>
-  <string name="weather_partly_cloudy">Partly cloudy</string>
-  <string name="weather_overcast">Overcast</string>
-  <string name="weather_fog">Fog</string>
-  <string name="weather_thunderstorm">Thunderstorm</string>
-  <string name="weather_showers">Showers</string>
-  <string name="weather_rain">Rain</string>
-  <string name="weather_drizzle">Drizzle</string>
 
   <!-- media card -->
   <string name="media_music">MUSIC</string>
@@ -75,7 +66,8 @@
   <string name="trip">TRIP</string>
   <string name="driving">DRIVING</string>
   <string name="top_speed">TOP SPEED</string>
-  <string name="total">TOTAL</string>
+  <string name="fuel_economy_unit" translatable="false">km/L</string>
+  <string name="fuel_economy_unavailable" translatable="false">—</string>
   <string name="trip_none">No trip right now · measured by Kesh Car\'s GPS</string>
   <string name="trip_since">Trip since %s · measured by GPS</string>
   <string name="vehicle_data">Vehicle data  ›</string>
@@ -136,4 +128,18 @@
   <string name="server_title">Map server</string>
   <string name="server_help">Raster tile URL with {z}, {x} and {y}. Make sure its terms allow the use you make of it.</string>
   <string name="server_invalid">Invalid URL: it must start with http(s):// and contain {z}, {x} and {y}</string>
+  <string name="spotify">SPOTIFY</string>
+  <string name="spotify_not_installed">Spotify is not installed</string>
+  <string name="spotify_tap_to_install">Tap to install Spotify</string>
+  <string name="spotify_tap_to_open">Tap to open Spotify</string>
+  <string name="location_tile">Location</string>
+  <string name="location_on">On</string>
+  <string name="quick_pages_description">Quick shortcuts, page %1$d of 2. Tap to switch.</string>
+  <string name="obd" translatable="false">OBD</string>
+  <string name="obd_demo">OBD · Demo</string>
+  <string name="obd_celsius" translatable="false">%1$d °C</string>
+  <string name="cvt_temperature">CVT fluid temperature</string>
+  <string name="coolant_temperature">Engine coolant temperature</string>
+  <string name="center_navigation">Navigation</string>
+  <string name="center_dashboard">Dashboard</string>
 </resources>
