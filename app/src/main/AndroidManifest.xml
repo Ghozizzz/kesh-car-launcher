@@ -12,6 +12,7 @@
   <!-- only used to come back to the front by itself when the head unit powers on (background activity start) -->
   <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
   <queries>
+    <package android:name="com.spotify.music" />
     <intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent>
     <intent><action android:name="android.media.browse.MediaBrowserService" /></intent>
     <intent><action android:name="android.intent.action.MEDIA_BUTTON" /></intent>

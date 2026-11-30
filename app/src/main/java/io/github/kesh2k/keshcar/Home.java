@@ -165,16 +165,29 @@ public class Home extends Activity {
     updateClock();
     askLocation();
     startGps();
-    startMedia();
+    updateSpotifyAvailability();
     startStatus();
+    if (obdConnector != null) connectObd(obdConnector);
   }
 
-  @Override protected void onResume() { super.onResume(); immersive(); map.onResume(); updateLocationTile(); }
+  @Override protected void onResume() {
+    super.onResume();
+    immersive();
+    map.onResume();
+    updateLocationTile();
+    updateSpotifyAvailability();
+  }
 
   @Override protected void onPause() { super.onPause(); map.onPause(); }
 
+  @Override protected void onDestroy() {
+    tripIo.shutdown();
+    super.onDestroy();
+  }
+
   @Override protected void onStop() {
     super.onStop();
+    stopObd();
     try { unregisterReceiver(tick); } catch (Exception ignored) {}
     try { unregisterReceiver(pkgs); } catch (Exception ignored) {}
     try { unregisterReceiver(netBt); } catch (Exception ignored) {}
@@ -221,7 +234,12 @@ public class Home extends Activity {
     @Override public void onReceive(Context c, Intent i) { updateClock(); }
   };
   final BroadcastReceiver pkgs = new BroadcastReceiver() {
-    @Override public void onReceive(Context c, Intent i) { favsCache = null; fillApps(); updateCanChip(); showMedia(); }
+    @Override public void onReceive(Context c, Intent i) {
+      favsCache = null;
+      fillApps();
+      updateCanChip();
+      updateSpotifyAvailability();
+    }
   };
 
   // ---------- layout ----------
@@ -265,7 +283,7 @@ public class Home extends Activity {
     obdCard = buildObd();
     details.addView(spotifyCard, new FrameLayout.LayoutParams(-1, -1));
     details.addView(obdCard, new FrameLayout.LayoutParams(-1, -1));
-    showObd(false);
+    showObd(true);
     right.addView(details, mlp);
     panelSize = getSharedPreferences("home", MODE_PRIVATE).getInt("panel_size", PANEL_AUTO);
     root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
@@ -282,7 +300,9 @@ public class Home extends Activity {
   int panelSize = PANEL_AUTO;
   LinearLayout rightPanel, mCol;
   View mTimes;
-  View spotifyCard, obdCard;
+  View spotifyCard, spotifyShortcut, obdCard;
+  Space spotifyPlaceholder;
+  boolean spotifyAvailable, mediaStarted;
 
   class QuickPages extends FrameLayout {
     float startX, startY;
@@ -374,13 +394,16 @@ public class Home extends Activity {
     LinearLayout row = new LinearLayout(this);
     row.setOrientation(LinearLayout.HORIZONTAL);
     row.setGravity(Gravity.CENTER);
-    addRightShortcut(row, R.string.spotify, Glyph.SPOTIFY, 0xFF15803D, false);
+    spotifyShortcut = addRightShortcut(row, R.string.spotify, Glyph.SPOTIFY, 0xFF15803D, false);
+    spotifyShortcut.setVisibility(View.GONE);
     addRightShortcut(row, R.string.obd, Glyph.OBD, 0xFF4338CA, true);
     row.addView(new Space(this), new LinearLayout.LayoutParams(0, -1, 1));
+    spotifyPlaceholder = new Space(this);
+    row.addView(spotifyPlaceholder, new LinearLayout.LayoutParams(0, -1, 1));
     return row;
   }
 
-  void addRightShortcut(LinearLayout row, int label, int icon, int color, boolean obd) {
+  View addRightShortcut(LinearLayout row, int label, int icon, int color, boolean obd) {
     LinearLayout button = new LinearLayout(this);
     button.setOrientation(LinearLayout.VERTICAL);
     button.setGravity(Gravity.CENTER);
@@ -405,36 +428,424 @@ public class Home extends Activity {
     button.setOnClickListener(v -> showObd(obd));
     press(button);
     row.addView(button, new LinearLayout.LayoutParams(0, -1, 1));
+    return button;
   }
 
   void showObd(boolean obd) {
+    obd = obd || !spotifyAvailable;
     obdCard.setVisibility(obd ? View.VISIBLE : View.GONE);
     spotifyCard.setVisibility(obd ? View.GONE : View.VISIBLE);
+    if (obd) refreshTripChart();
+  }
+
+  void updateSpotifyAvailability() {
+    spotifyAvailable = launchIntent(SPOTIFY_PACKAGE, null) != null;
+    spotifyShortcut.setVisibility(spotifyAvailable ? View.VISIBLE : View.GONE);
+    spotifyPlaceholder.setVisibility(spotifyAvailable ? View.GONE : View.INVISIBLE);
+    if (spotifyAvailable) startMedia();
+    else {
+      stopMedia();
+      if (spotifyCard.getVisibility() == View.VISIBLE) showObd(true);
+    }
   }
 
   View buildObd() {
-    LinearLayout card = glassBg(dp(26));
+    android.widget.ScrollView panel = new android.widget.ScrollView(this);
+    panel.setFillViewport(true);
+    panel.setBackground(glassBackground(dp(26)));
+    panel.setClipToOutline(true);
+    LinearLayout card = new LinearLayout(this);
+    card.setOrientation(LinearLayout.VERTICAL);
     card.setPadding(dp(16), dp(12), dp(16), dp(12));
-    TextView heading = text(16, TXT, "sans-serif-medium");
-    heading.setText(R.string.obd_demo);
-    heading.setGravity(Gravity.CENTER);
-    card.addView(heading, new LinearLayout.LayoutParams(-1, -2));
-    addTemperature(card, R.string.cvt_temperature, 78, 44);
-    addTemperature(card, R.string.coolant_temperature, 89, 32);
-    return card;
+    panel.addView(card, new FrameLayout.LayoutParams(-1, -2));
+    obdButton = text(16, Color.WHITE, "sans-serif-medium");
+    obdButton.setText(R.string.obd_connect);
+    obdButton.setGravity(Gravity.CENTER);
+    obdButton.setMinHeight(dp(48));
+    GradientDrawable buttonBackground = new GradientDrawable();
+    buttonBackground.setColor(0xFF4338CA);
+    buttonBackground.setCornerRadius(dp(14));
+    obdButton.setBackground(new android.graphics.drawable.RippleDrawable(
+        android.content.res.ColorStateList.valueOf(0x33FFFFFF), buttonBackground, null));
+    obdButton.setOnClickListener(v -> {
+      if (obdSession == null) chooseObdTransport();
+      else { obdConnector = null; stopObd(); }
+    });
+    card.addView(obdButton, new LinearLayout.LayoutParams(-1, -2));
+    obdStatus = text(13, MUTED, "sans-serif");
+    obdStatus.setGravity(Gravity.CENTER);
+    obdStatus.setPadding(0, dp(4), 0, 0);
+    obdStatus.setText(R.string.obd_disconnected);
+    card.addView(obdStatus);
+    LinearLayout temperatures = addObdRow(card);
+    LinearLayout cvt = addObdMetric(temperatures, R.string.cvt_temperature, getString(R.string.fuel_economy_unavailable));
+    TextView cvtStatus = text(12, MUTED, "sans-serif");
+    cvtStatus.setText(R.string.obd_cvt_unverified);
+    cvtStatus.setGravity(Gravity.CENTER);
+    cvt.addView(cvtStatus);
+    LinearLayout coolant = addObdMetric(temperatures, R.string.coolant_temperature, getString(R.string.fuel_economy_unavailable));
+    coolantValue = (TextView) coolant.getChildAt(0);
+    coolantLevel = text(12, MUTED, "sans-serif-medium");
+    coolantLevel.setGravity(Gravity.CENTER);
+    coolant.addView(coolantLevel);
+    LinearLayout voltages = addObdRow(card);
+    batteryValue = (TextView) addObdMetric(voltages, R.string.battery_alternator_voltage,
+        getString(R.string.fuel_economy_unavailable)).getChildAt(0);
+    oxygenValue = (TextView) addObdMetric(voltages, R.string.oxygen_sensor_voltage,
+        getString(R.string.fuel_economy_unavailable)).getChildAt(0);
+    fuelRateValue = text(13, TXT, "sans-serif-medium");
+    fuelRateValue.setGravity(Gravity.CENTER);
+    fuelRateValue.setPadding(0, dp(8), 0, 0);
+    card.addView(fuelRateValue);
+    showObdReading(null, null, null, null, null, false);
+    addTripChart(card);
+    return panel;
   }
 
-  void addTemperature(LinearLayout card, int label, int celsius, int size) {
-    LinearLayout reading = new LinearLayout(this);
-    reading.setOrientation(LinearLayout.VERTICAL);
-    reading.setGravity(Gravity.CENTER);
-    TextView value = text(size, TXT, "sans-serif-medium");
-    value.setText(getString(R.string.obd_celsius, celsius));
-    reading.addView(value);
-    TextView title = text(14, MUTED, "sans-serif");
+  LinearLayout addObdRow(LinearLayout card) {
+    LinearLayout row = new LinearLayout(this);
+    row.setMinimumHeight(dp(112));
+    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2, 1);
+    lp.topMargin = dp(8);
+    card.addView(row, lp);
+    return row;
+  }
+
+  LinearLayout addObdMetric(LinearLayout row, int label, String readingText) {
+    LinearLayout reading = glassBg(dp(14));
+    reading.setPadding(dp(8), dp(8), dp(8), dp(6));
+    TextView title = text(12, MUTED, "sans-serif");
+    title.setGravity(Gravity.START);
     title.setText(label);
-    reading.addView(title);
-    card.addView(reading, new LinearLayout.LayoutParams(-1, 0, 1));
+    reading.addView(title, new LinearLayout.LayoutParams(-1, -2));
+    LinearLayout body = new LinearLayout(this);
+    body.setOrientation(LinearLayout.VERTICAL);
+    body.setGravity(Gravity.CENTER);
+    TextView value = text(24, TXT, "sans-serif-medium");
+    value.setText(readingText);
+    body.addView(value);
+    reading.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
+    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -1, 1);
+    if (row.getChildCount() > 0) lp.leftMargin = dp(8);
+    row.addView(reading, lp);
+    return body;
+  }
+
+  Elm327 obdSession;
+  Elm327.Connector obdConnector;
+  int obdGeneration;
+  TextView obdStatus, obdButton, coolantValue, coolantLevel, batteryValue, oxygenValue, fuelRateValue, fuelEconomyValue;
+
+  void showObdReading(Integer coolant, Double voltage, Double oxygen, Double fuel, Double economy, boolean estimated) {
+    String empty = getString(R.string.fuel_economy_unavailable);
+    setIfChanged(coolantValue, coolant == null ? empty : getString(R.string.obd_celsius, coolant));
+    setIfChanged(batteryValue, voltage == null ? empty : getString(R.string.obd_voltage, voltage));
+    setIfChanged(oxygenValue, oxygen == null ? empty : getString(R.string.obd_voltage, oxygen));
+    setIfChanged(fuelRateValue, fuel == null ? getString(R.string.obd_fuel_unavailable)
+        : getString(estimated ? R.string.obd_estimated_fuel_rate : R.string.obd_fuel_rate, fuel));
+    if (fuelEconomyValue != null)
+      setIfChanged(fuelEconomyValue, economy == null ? empty : getString(R.string.obd_economy, economy));
+    if (coolant == null) {
+      setIfChanged(coolantLevel, "");
+      return;
+    }
+    int band = coolant < 60 ? 0 : coolant < 85 ? 1 : coolant < 106 ? 2 : coolant < 116 ? 3 : 4;
+    int[] colors = {0xFF93C5FD, 0xFFFDE68A, 0xFF86EFAC, 0xFFFDBA74, 0xFFFCA5A5};
+    if (coolantLevel.getCurrentTextColor() != colors[band]) coolantLevel.setTextColor(colors[band]);
+    setIfChanged(coolantLevel, getResources().getStringArray(R.array.temperature_level_names)[band]);
+  }
+
+  void chooseObdTransport() {
+    new AlertDialog.Builder(this).setTitle(R.string.obd_connect)
+        .setItems(new CharSequence[]{getString(R.string.obd_wifi), getString(R.string.obd_bluetooth)},
+            (dialog, which) -> { if (which == 0) chooseWifiObd(); else chooseBluetoothObd(); })
+        .setNegativeButton(android.R.string.cancel, null).show();
+  }
+
+  void chooseWifiObd() {
+    android.content.SharedPreferences prefs = getSharedPreferences("home", MODE_PRIVATE);
+    LinearLayout fields = new LinearLayout(this);
+    fields.setOrientation(LinearLayout.VERTICAL);
+    fields.setPadding(dp(20), 0, dp(20), 0);
+    EditText host = new EditText(this);
+    host.setSingleLine();
+    host.setHint(R.string.obd_host);
+    host.setText(prefs.getString("obd_host", "192.168.0.10"));
+    fields.addView(host);
+    EditText port = new EditText(this);
+    port.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+    port.setHint(R.string.obd_port);
+    port.setText(String.valueOf(prefs.getInt("obd_port", 35000)));
+    fields.addView(port);
+    AlertDialog dialog = new AlertDialog.Builder(this).setTitle(R.string.obd_wifi).setView(fields)
+        .setPositiveButton(R.string.obd_connect, null).setNegativeButton(android.R.string.cancel, null).create();
+    dialog.show();
+    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+      String address = host.getText().toString().trim();
+      if (address.isEmpty() || address.matches(".*\\s.*")) { host.setError(getString(R.string.obd_invalid_host)); return; }
+      int number;
+      try { number = Integer.parseInt(port.getText().toString().trim()); }
+      catch (NumberFormatException e) { number = 0; }
+      if (number < 1 || number > 65535) { port.setError(getString(R.string.obd_invalid_port)); return; }
+      final int adapterPort = number;
+      prefs.edit().putString("obd_host", address).putInt("obd_port", adapterPort).apply();
+      dialog.dismiss();
+      connectObd(session -> {
+        java.net.Socket socket = new java.net.Socket();
+        session.attach(socket);
+        socket.connect(new java.net.InetSocketAddress(address, adapterPort), 4500);
+        session.streams(socket.getInputStream(), socket.getOutputStream());
+      });
+    });
+  }
+
+  void chooseBluetoothObd() {
+    android.bluetooth.BluetoothAdapter adapter = android.bluetooth.BluetoothAdapter.getDefaultAdapter();
+    java.util.ArrayList<android.bluetooth.BluetoothDevice> devices = new java.util.ArrayList<>();
+    try {
+      if (adapter != null && adapter.isEnabled()) devices.addAll(adapter.getBondedDevices());
+      if (!devices.isEmpty()) {
+        String[] names = new String[devices.size()];
+        for (int i = 0; i < names.length; i++) names[i] = btName(devices.get(i));
+        new AlertDialog.Builder(this).setTitle(R.string.obd_bluetooth)
+            .setItems(names, (dialog, which) -> connectObd(session -> {
+              android.bluetooth.BluetoothSocket socket = devices.get(which).createRfcommSocketToServiceRecord(
+                  java.util.UUID.fromString("00001101-0000-1000-8000-00805F9B34FB"));
+              session.attach(socket);
+              socket.connect();
+              session.streams(socket.getInputStream(), socket.getOutputStream());
+            })).setNegativeButton(android.R.string.cancel, null).show();
+        return;
+      }
+    } catch (SecurityException ignored) {}
+    new AlertDialog.Builder(this).setTitle(R.string.obd_bluetooth).setMessage(R.string.obd_pair_first)
+        .setPositiveButton(android.R.string.ok, null).show();
+  }
+
+  void connectObd(Elm327.Connector connector) {
+    obdConnector = connector;
+    int generation = ++obdGeneration;
+    obdStatus.setText(R.string.obd_connecting);
+    obdButton.setText(R.string.obd_disconnect);
+    obdSession = new Elm327(connector, new Elm327.Listener() {
+      @Override public void ready() {
+        ui.post(() -> { if (generation == obdGeneration) obdStatus.setText(R.string.obd_connected); });
+      }
+      @Override public void reading(Integer coolant, Double voltage, Double oxygen, Double fuel, Double economy, boolean estimated) {
+        ui.post(() -> {
+          if (generation == obdGeneration) showObdReading(coolant, voltage, oxygen, fuel, economy, estimated);
+        });
+      }
+      @Override public void failed() {
+        ui.post(() -> {
+          if (generation != obdGeneration) return;
+          obdConnector = null;
+          stopObd();
+          obdStatus.setText(R.string.obd_failed);
+        });
+      }
+    });
+    obdSession.start();
+  }
+
+  void stopObd() {
+    obdGeneration++;
+    if (obdSession != null) obdSession.close();
+    obdSession = null;
+    obdStatus.setText(R.string.obd_disconnected);
+    obdButton.setText(R.string.obd_connect);
+    showObdReading(null, null, null, null, null, false);
+  }
+
+  private static final int EXPORT_TRIP_CSV = 43;
+  private static final long TRIP_IDLE_MS = 20 * 60_000L;
+  final java.util.concurrent.ExecutorService tripIo = java.util.concurrent.Executors.newSingleThreadExecutor();
+  TripCsv tripCsv;
+  File selectedTrip, chartTrip, exportingTrip;
+  long lastTripSample, lastChartRefresh;
+  int chartRequest;
+  TextView tripChartStatus, fuelChartNote, exportTripButton;
+  TripChart tripChart;
+
+  void addTripChart(LinearLayout card) {
+    tripCsv = new TripCsv(getFilesDir());
+    LinearLayout log = glassBg(dp(14));
+    log.setPadding(dp(10), dp(10), dp(10), dp(10));
+    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+    lp.topMargin = dp(8);
+    card.addView(log, lp);
+    TextView heading = text(16, TXT, "sans-serif-medium");
+    heading.setText(R.string.trip_chart);
+    log.addView(heading);
+    tripChartStatus = text(12, MUTED, "sans-serif");
+    tripChartStatus.setText(R.string.trip_no_log);
+    log.addView(tripChartStatus);
+    tripChart = new TripChart();
+    log.addView(tripChart, new LinearLayout.LayoutParams(-1, dp(132)));
+    tripChart.setVisibility(View.GONE);
+    fuelChartNote = text(12, MUTED, "sans-serif");
+    fuelChartNote.setText(R.string.trip_fuel_unavailable);
+    log.addView(fuelChartNote);
+    LinearLayout actions = new LinearLayout(this);
+    log.addView(actions, new LinearLayout.LayoutParams(-1, -2));
+    TextView history = addTripAction(actions, R.string.trip_history);
+    history.setOnClickListener(v -> chooseTrip());
+    exportTripButton = addTripAction(actions, R.string.trip_export_csv);
+    exportTripButton.setEnabled(false);
+    exportTripButton.setOnClickListener(v -> exportTrip());
+  }
+
+  TextView addTripAction(LinearLayout row, int label) {
+    TextView button = text(13, TXT, "sans-serif-medium");
+    button.setText(label);
+    button.setGravity(Gravity.CENTER);
+    button.setMinHeight(dp(48));
+    row.addView(button, new LinearLayout.LayoutParams(0, -2, 1));
+    return button;
+  }
+
+  String tripDate(File file) {
+    return java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT)
+        .format(new java.util.Date(TripCsv.startTime(file)));
+  }
+
+  void refreshTripChart() {
+    lastChartRefresh = SystemClock.elapsedRealtime();
+    int request = ++chartRequest;
+    File selected = selectedTrip;
+    tripIo.execute(() -> {
+      File[] files = selected == null ? tripCsv.list() : null;
+      File file = selected != null ? selected : files.length == 0 ? null : files[0];
+      try {
+        List<float[]> points = tripCsv.fuelChart(file);
+        ui.post(() -> {
+          if (request != chartRequest || isDestroyed()) return;
+          chartTrip = file;
+          tripChartStatus.setText(file == null ? getString(R.string.trip_no_log) : tripDate(file));
+          exportTripButton.setEnabled(file != null);
+          showFuelChart(points);
+        });
+      } catch (java.io.IOException e) {
+        ui.post(() -> {
+          if (request != chartRequest || isDestroyed()) return;
+          chartTrip = null;
+          exportTripButton.setEnabled(false);
+          showFuelChart(java.util.Collections.emptyList());
+          tripChartStatus.setText(R.string.trip_log_error);
+        });
+      }
+    });
+  }
+
+  void showFuelChart(List<float[]> points) {
+    tripChart.setPoints(points);
+    tripChart.setVisibility(points.isEmpty() ? View.GONE : View.VISIBLE);
+    fuelChartNote.setText(points.isEmpty() ? R.string.trip_fuel_unavailable : R.string.trip_fuel_chart_axis);
+  }
+
+  void chooseTrip() {
+    tripIo.execute(() -> {
+      File[] files = tripCsv.list();
+      ui.post(() -> {
+        if (isFinishing() || isDestroyed()) return;
+        String[] labels = new String[files.length + 1];
+        labels[0] = getString(R.string.trip_latest);
+        int checked = 0;
+        for (int i = 0; i < files.length; i++) {
+          labels[i + 1] = tripDate(files[i]);
+          if (files[i].equals(selectedTrip)) checked = i + 1;
+        }
+        new AlertDialog.Builder(this).setTitle(R.string.trip_history)
+            .setSingleChoiceItems(labels, checked, (dialog, which) -> {
+              selectedTrip = which == 0 ? null : files[which - 1];
+              chartTrip = null;
+              exportTripButton.setEnabled(false);
+              refreshTripChart();
+              dialog.dismiss();
+            }).setNegativeButton(android.R.string.cancel, null).show();
+      });
+    });
+  }
+
+  void exportTrip() {
+    if (chartTrip == null) return;
+    exportingTrip = chartTrip;
+    Intent save = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+        .setType("text/csv").putExtra(Intent.EXTRA_TITLE, exportingTrip.getName());
+    try {
+      startActivityForResult(save, EXPORT_TRIP_CSV);
+    } catch (android.content.ActivityNotFoundException e) {
+      exportingTrip = null;
+      Toast.makeText(this, R.string.trip_export_failed, Toast.LENGTH_SHORT).show();
+    }
+  }
+
+  void finishTripExport(int result, Intent data) {
+    File source = exportingTrip;
+    exportingTrip = null;
+    if (source == null || result != RESULT_OK || data == null || data.getData() == null) return;
+    Uri destination = data.getData();
+    tripIo.execute(() -> {
+      boolean saved = false;
+      try (java.io.OutputStream out = getContentResolver().openOutputStream(destination, "wt")) {
+        if (out != null) {
+          tripCsv.copy(source, out);
+          out.flush();
+          saved = true;
+        }
+      } catch (java.io.IOException | SecurityException ignored) {
+        saved = false;
+      }
+      int message = saved ? R.string.trip_export_saved : R.string.trip_export_failed;
+      ui.post(() -> Toast.makeText(this, message, Toast.LENGTH_SHORT).show());
+    });
+  }
+
+  class TripChart extends View {
+    final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    List<float[]> points = java.util.Collections.emptyList();
+
+    TripChart() { super(Home.this); }
+
+    void setPoints(List<float[]> samples) {
+      points = samples;
+      invalidate();
+    }
+
+    @Override protected void onDraw(Canvas canvas) {
+      float left = dp(28), top = dp(12), right = getWidth() - dp(6), bottom = getHeight() - dp(22);
+      float maxLitres = 0.1f, endSeconds = 1;
+      for (float[] point : points) {
+        maxLitres = Math.max(maxLitres, point[1]);
+        endSeconds = Math.max(endSeconds, point[0]);
+      }
+      paint.setTextSize(dp(10));
+      paint.setStrokeWidth(dp(1));
+      for (int i = 0; i <= 2; i++) {
+        float y = bottom - (bottom - top) * i / 2;
+        paint.setColor(LINE);
+        canvas.drawLine(left, y, right, y, paint);
+        paint.setColor(MUTED);
+        canvas.drawText(String.format(Locale.getDefault(), "%.2f", maxLitres * i / 2), 0, y + dp(3), paint);
+      }
+      canvas.drawText("0:00", left, getHeight() - dp(4), paint);
+      if (points.isEmpty()) return;
+      String end = mmss((long) (endSeconds * 1000));
+      canvas.drawText(end, right - paint.measureText(end), getHeight() - dp(4), paint);
+      paint.setColor(0xFF93C5FD);
+      paint.setStrokeWidth(dp(2));
+      float prevX = 0, prevY = 0;
+      boolean first = true;
+      for (float[] point : points) {
+        float x = left + (right - left) * point[0] / endSeconds;
+        float y = bottom - (bottom - top) * point[1] / maxLitres;
+        if (first) canvas.drawCircle(x, y, dp(2), paint);
+        else canvas.drawLine(prevX, prevY, x, y, paint);
+        prevX = x;
+        prevY = y;
+        first = false;
+      }
+    }
   }
 
   void setPanelSize(int v) {
@@ -635,7 +1046,8 @@ public class Home extends Activity {
     tripKm = stat(stats, getString(R.string.trip));
     tripTime = stat(stats, getString(R.string.driving));
     tripMax = stat(stats, getString(R.string.top_speed));
-    stat(stats, getString(R.string.fuel_economy_unit)).setText(R.string.fuel_economy_unavailable);
+    fuelEconomyValue = stat(stats, getString(R.string.fuel_economy_unit));
+    fuelEconomyValue.setText(R.string.fuel_economy_unavailable);
     col.addView(stats, new LinearLayout.LayoutParams(-1, dp(92)));
 
     LinearLayout foot = new LinearLayout(this);
@@ -780,6 +1192,7 @@ public class Home extends Activity {
 
   @Override protected void onActivityResult(int req, int res, Intent data) {
     super.onActivityResult(req, res, data);
+    if (req == EXPORT_TRIP_CSV) { finishTripExport(res, data); return; }
     if (res != RESULT_OK || data == null || data.getData() == null) return;
     if (req == PICK_STREETS) { importStreets(data.getData()); return; }
     if (req != PICK_PHOTO) return;
@@ -877,7 +1290,13 @@ public class Home extends Activity {
   void addTrip(float meters, float secs, int kmh) {
     loadTrip();
     long now = System.currentTimeMillis();
-    if (tripLastAt == 0 || now - tripLastAt > 20 * 60_000L) { tripM = 0; tripMs = 0; tripMaxKmh = 0; tripStart = now; }
+    if (tripLastAt == 0 || now - tripLastAt > TRIP_IDLE_MS) {
+      tripM = 0;
+      tripMs = 0;
+      tripMaxKmh = 0;
+      tripStart = now;
+      lastTripSample = 0;
+    }
     tripLastAt = now;
     if (meters < 400) tripM += meters;
     if (secs > 0 && secs < 15) tripMs += (long) (secs * 1000);
@@ -888,7 +1307,7 @@ public class Home extends Activity {
   void updateTrip() {
     if (tripKm == null) return;
     loadTrip();
-    boolean old = tripLastAt == 0 || System.currentTimeMillis() - tripLastAt > 20 * 60_000L || tripM < 100;
+    boolean old = tripLastAt == 0 || System.currentTimeMillis() - tripLastAt > TRIP_IDLE_MS || tripM < 100;
     setIfChanged(tripKm, distance(old ? 0 : tripM));
     long min = old ? 0 : tripMs / 60_000;
     setIfChanged(tripTime, min >= 60 ? (min / 60) + "h" + String.format(Locale.US, "%02d", min % 60) : min + " min");
@@ -2048,6 +2467,8 @@ public class Home extends Activity {
     else if (prevLoc != null && dist >= 8) { heading = (prevLoc.bearingTo(l) + 360) % 360; headingOk = true; }
     // trip: real movement only (a stationary GPS "wanders" a few meters and reports fake speeds)
     if (prevLoc != null && dist >= 8 && kmh >= 8 && (!l.hasAccuracy() || l.getAccuracy() < 30)) addTrip(dist, secs, kmh);
+    if ((!l.hasAccuracy() || l.getAccuracy() < 30) && (l.hasSpeed() || secs > 0))
+      recordTripSpeed(Math.max(0f, mps * 3.6f));
     if (prevLoc == null || dist >= 8) prevLoc = l;
     // Stopped (or the GPS jittering a few meters): don't touch the map, it is the most expensive part
     float moved = mapLoc == null ? Float.MAX_VALUE : mapLoc.distanceTo(l);
@@ -2063,6 +2484,24 @@ public class Home extends Activity {
       } else map.invalidate();
     }
     maybeStreet();
+  }
+
+  void recordTripSpeed(float speed) {
+    loadTrip();
+    long now = System.currentTimeMillis();
+    if (tripStart == 0 || now < tripStart || now - tripLastAt > TRIP_IDLE_MS || !Float.isFinite(speed)) return;
+    long tick = SystemClock.elapsedRealtime();
+    if (lastTripSample != 0 && tick - lastTripSample < 990) return;
+    lastTripSample = tick;
+    long trip = tripStart;
+    tripIo.execute(() -> {
+      try {
+        tripCsv.record(trip, now, speed);
+      } catch (java.io.IOException e) {
+        android.util.Log.w("TripCsv", "Could not record trip sample", e);
+      }
+    });
+    if (obdCard.isShown() && selectedTrip == null && tick - lastChartRefresh >= 5000) refreshTripChart();
   }
 
   /** First position after the initial world view: zoom in to street level. */
@@ -2425,6 +2864,8 @@ public class Home extends Activity {
   boolean noMediaAccess;
 
   void startMedia() {
+    if (mediaStarted) return;
+    mediaStarted = true;
     noMediaAccess = false;
     try {
       msm.addOnActiveSessionsChangedListener(sessions, listener, ui);
@@ -2483,9 +2924,9 @@ public class Home extends Activity {
     }
   }
 
-  /** True while the head unit is routing Bluetooth (A2DP) audio, e.g. a phone streaming music. */
-  @SuppressWarnings("deprecation")
   void stopMedia() {
+    if (!mediaStarted) return;
+    mediaStarted = false;
     try { msm.removeOnActiveSessionsChangedListener(sessions); } catch (Exception ignored) {}
     if (ctl != null) ctl.unregisterCallback(ctlCb);
     ctl = null;
@@ -2734,8 +3175,7 @@ public class Home extends Activity {
 
   void openPlayer() {
     if (launchIntent(SPOTIFY_PACKAGE, null) == null) {
-      if (!start(new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + SPOTIFY_PACKAGE))))
-        start(new Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=" + SPOTIFY_PACKAGE)));
+      updateSpotifyAvailability();
       return;
     }
     if (noMediaAccess && start(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"))) return;

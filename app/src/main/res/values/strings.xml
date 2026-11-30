@@ -136,10 +136,47 @@
   <string name="location_on">On</string>
   <string name="quick_pages_description">Quick shortcuts, page %1$d of 2. Tap to switch.</string>
   <string name="obd" translatable="false">OBD</string>
-  <string name="obd_demo">OBD · Demo</string>
+  <string name="obd_connect">Connect adapter</string>
+  <string name="obd_disconnect">Disconnect adapter</string>
+  <string name="obd_disconnected">Adapter disconnected</string>
+  <string name="obd_connecting">Connecting…</string>
+  <string name="obd_connected">Adapter connected</string>
+  <string name="obd_failed">Adapter connection failed or timed out</string>
+  <string name="obd_wifi">Wi-Fi ELM327</string>
+  <string name="obd_bluetooth">Bluetooth Classic ELM327</string>
+  <string name="obd_host">Adapter host or IP address</string>
+  <string name="obd_port">Adapter port</string>
+  <string name="obd_invalid_host">Enter a host or IP address</string>
+  <string name="obd_invalid_port">Enter a port from 1 to 65535</string>
+  <string name="obd_pair_first">Turn on Bluetooth and pair the ELM327 adapter in Android settings first.</string>
+  <string name="obd_cvt_unverified">TCM decoder required</string>
+  <string name="obd_fuel_unavailable">Fuel rate unavailable</string>
+  <string name="obd_fuel_rate">Fuel rate · %1$.2f L/h</string>
+  <string name="obd_estimated_fuel_rate">Estimated fuel rate · %1$.2f L/h</string>
+  <string name="obd_economy" translatable="false">%1$.1f</string>
   <string name="obd_celsius" translatable="false">%1$d °C</string>
-  <string name="cvt_temperature">CVT fluid temperature</string>
-  <string name="coolant_temperature">Engine coolant temperature</string>
+  <string name="cvt_temperature">CVT Temp.</string>
+  <string name="coolant_temperature">Engine Coolant Temp.</string>
   <string name="center_navigation">Navigation</string>
   <string name="center_dashboard">Dashboard</string>
+  <string-array name="temperature_level_names">
+    <item>Cold</item>
+    <item>Warm</item>
+    <item>Normal</item>
+    <item>Hot</item>
+    <item>Danger</item>
+  </string-array>
+  <string name="battery_alternator_voltage">Battery V.</string>
+  <string name="oxygen_sensor_voltage">O₂ Sensor Voltage</string>
+  <string name="obd_voltage" translatable="false">%1$.2f V</string>
+  <string name="trip_chart">Trip fuel consumption</string>
+  <string name="trip_no_log">No recorded trip yet</string>
+  <string name="trip_fuel_unavailable">No fuel data recorded. Live fuel telemetry is unavailable.</string>
+  <string name="trip_fuel_chart_axis">Fuel used (L) over elapsed time</string>
+  <string name="trip_history">Trip history</string>
+  <string name="trip_latest">Latest trip</string>
+  <string name="trip_export_csv">Export CSV</string>
+  <string name="trip_log_error">Could not read trip log</string>
+  <string name="trip_export_saved">Trip CSV saved</string>
+  <string name="trip_export_failed">Could not save trip CSV</string>
 </resources>

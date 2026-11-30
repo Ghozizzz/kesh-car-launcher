@@ -130,9 +130,8 @@
   <string name="location_tile">Localiza&#231;&#227;o</string>
   <string name="location_on">Ativada</string>
   <string name="quick_pages_description">Atalhos rápidos, página %1$d de 2. Toque para alternar.</string>
-  <string name="obd_demo">OBD · Demonstração</string>
-  <string name="cvt_temperature">Temperatura do fluido CVT</string>
-  <string name="coolant_temperature">Temperatura do líquido de arrefecimento</string>
+  <string name="cvt_temperature">Temp. CVT</string>
+  <string name="coolant_temperature">Temp. do Motor</string>
   <string name="center_navigation">Navega&#231;&#227;o</string>
   <string name="center_dashboard">Painel</string>
 </resources>
