@@ -1,5 +1,30 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+  <string name="destination_search">Search destination</string>
+  <string name="guidance_start">Start</string>
+  <string name="guidance_starting">Starting…</string>
+  <string name="guidance_end">End guidance</string>
+  <string name="guidance_arrived">You’ve arrived.</string>
+  <string name="guidance_precise_location">Allow precise location to start guidance.</string>
+  <string name="guidance_route_failed">Couldn’t start a driving route. Check your connection or try another destination.</string>
+  <string name="guidance_not_authorized">Enable Navigation SDK in Google Cloud and allow it on the launcher’s API key.</string>
+  <string name="guidance_terms_required">Accept Google’s navigation terms to start guidance.</string>
+  <string name="guidance_unavailable">Google navigation is unavailable. Try again when you have a connection.</string>
+  <string name="map_my_location">My location</string>
+  <string name="map_last_location">Last known location</string>
+  <string name="map_location_coordinates">%1$.5f, %2$.5f</string>
+  <string name="destination_hint">Enter a place or address</string>
+  <string name="destination_google_attribution" translatable="false">Google Maps</string>
+  <string name="destination_no_suggestions">No suggestions. Try a different search.</string>
+  <string name="destination_places_disabled">Enable Places API (New) for the launcher’s Google key to see suggestions.</string>
+  <string name="destination_suggestions_failed">Suggestions are unavailable. You can still enter an address for directions.</string>
+  <string name="destination_directions">Get directions</string>
+  <string name="destination_clear">Clear</string>
+  <string name="destination_wait_gps">Waiting for a GPS fix to get directions.</string>
+  <string name="destination_loading">Finding driving directions…</string>
+  <string name="destination_summary">%1$s · %2$.1f km · %3$d min</string>
+  <string name="destination_api_disabled">Google denied the directions request. Enable Routes API and allow it on the launcher’s API key.</string>
+  <string name="destination_route_failed">Couldn’t find a driving route. Check your connection or try a more specific address.</string>
   <string name="app_name" translatable="false">Kesh Car</string>
   <string name="osm_attribution">© OpenStreetMap contributors</string>
 

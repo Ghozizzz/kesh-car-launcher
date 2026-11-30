@@ -89,6 +89,7 @@ import java.util.Scanner;
  * Everything is built in code with plain Android views to stay light on cheap head units.
  */
 public class Home extends Activity {
+  private final RouteGuidance guidance = new RouteGuidance(this);
   static final int TXT = 0xFFF8FAFC, MUTED = 0xB3FFFFFF, ACCENT = 0xFFFF4D6D, GLASS = 0x40000000, LINE = 0x22FFFFFF;
   static final String SPOTIFY_PACKAGE = "com.spotify.music";
   static final String USER_AGENT = "KeshCar/1.0 (+https://github.com/Kesh-2k/kesh-car-launcher)";
@@ -153,6 +154,8 @@ public class Home extends Activity {
 
   @Override protected void onStart() {
     super.onStart();
+    guidance.onStart();
+    if (googleView != null) googleView.onStart();
     IntentFilter f = new IntentFilter(Intent.ACTION_TIME_TICK);
     f.addAction(Intent.ACTION_TIME_CHANGED);
     f.addAction(Intent.ACTION_TIMEZONE_CHANGED);
@@ -174,18 +177,38 @@ public class Home extends Activity {
     super.onResume();
     immersive();
     map.onResume();
+    if (googleView != null) googleView.onResume();
+    guidance.onResume();
     updateLocationTile();
     updateSpotifyAvailability();
   }
 
-  @Override protected void onPause() { super.onPause(); map.onPause(); }
+  @Override protected void onPause() {
+    guidance.onPause();
+    if (googleView != null) googleView.onPause();
+    map.onPause();
+    super.onPause();
+  }
+
+  @Override public void onLowMemory() {
+    super.onLowMemory();
+    if (googleView != null) googleView.onLowMemory();
+  }
 
   @Override protected void onDestroy() {
+    guidance.finish(0);
+    if (googleView != null) {
+      googleView.onDestroy();
+      googleView = null;
+    }
     tripIo.shutdown();
     super.onDestroy();
   }
 
   @Override protected void onStop() {
+    guidance.onStop();
+    closeDestinationSearch();
+    if (googleView != null) googleView.onStop();
     super.onStop();
     stopObd();
     try { unregisterReceiver(tick); } catch (Exception ignored) {}
@@ -199,6 +222,16 @@ public class Home extends Activity {
     if (browser != null) { try { browser.disconnect(); } catch (Exception ignored) {} browser = null; }
   }
 
+  @Override public void onTrimMemory(int level) {
+    super.onTrimMemory(level);
+    guidance.onTrimMemory(level);
+  }
+
+  @Override public void onConfigurationChanged(android.content.res.Configuration configuration) {
+    super.onConfigurationChanged(configuration);
+    guidance.onConfigurationChanged(configuration);
+  }
+
   boolean askedLocation;
 
   /** Runtime location permission, asked once per launch (ADB-provisioned units already have it). */
@@ -210,6 +243,13 @@ public class Home extends Activity {
 
   @Override public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
     super.onRequestPermissionsResult(req, perms, res);
+    if (req == 42) {
+      if (res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED) {
+        readConnectedBluetoothDevices();
+        chooseBluetoothObd();
+      }
+      return;
+    }
     if (res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED) {
       street.setText(R.string.searching_gps);
       streetLabel.setText(gpsLabel());
@@ -219,7 +259,12 @@ public class Home extends Activity {
 
   @Override public void onWindowFocusChanged(boolean f) { super.onWindowFocusChanged(f); if (f) immersive(); }
 
-  @Override public void onBackPressed() { if (drawer != null) closeDrawer(); else if (areaBox != null) closeAreaPicker(); }
+  @Override public void onBackPressed() {
+    if (drawer != null) closeDrawer();
+    else if (destinationSearch != null) closeDestinationSearch();
+    else if (areaBox != null) closeAreaPicker();
+    else if (page == 0 && (guidance.showing() || guidance.pending())) guidance.finish(0);
+  }
 
   @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); if (drawer != null) closeDrawer(); }
 
@@ -600,6 +645,10 @@ public class Home extends Activity {
   }
 
   void chooseBluetoothObd() {
+    if (!canReadBluetooth()) {
+      requestPermissions(new String[]{android.Manifest.permission.BLUETOOTH_CONNECT}, 42);
+      return;
+    }
     android.bluetooth.BluetoothAdapter adapter = android.bluetooth.BluetoothAdapter.getDefaultAdapter();
     java.util.ArrayList<android.bluetooth.BluetoothDevice> devices = new java.util.ArrayList<>();
     try {
@@ -946,12 +995,14 @@ public class Home extends Activity {
   // ---------- center: Navigation or Dashboard ----------
 
   View mapPage, carPage;
+  FrameLayout navigationCenter;
   ImageView centerSwitch;
   int page = 1;
   TextView tripKm, tripTime, tripMax, tripSince;
 
   View buildCenter() {
     FrameLayout center = new FrameLayout(this);
+    navigationCenter = center;
     clip(center, dp(26));
     mapPage = buildMap();
     carPage = buildCar();
@@ -964,11 +1015,15 @@ public class Home extends Activity {
   void showPage(int p) {
     page = p;
     boolean dashboard = page == 1;
-    mapPage.setVisibility(dashboard ? View.GONE : View.VISIBLE);
+    mapPage.setVisibility(dashboard || guidance.showing() ? View.GONE : View.VISIBLE);
     carPage.setVisibility(dashboard ? View.VISIBLE : View.GONE);
+    guidance.updateVisibility(dashboard);
     centerSwitch.setImageDrawable(new CenterSwitchIcon(dashboard));
     centerSwitch.setContentDescription(getString(dashboard ? R.string.center_navigation : R.string.center_dashboard));
-    if (dashboard) updateTrip();
+    if (dashboard) {
+      closeDestinationSearch();
+      updateTrip();
+    }
   }
 
   TextView carName, carDetails;
@@ -1349,8 +1404,109 @@ public class Home extends Activity {
   }
 
   FrameLayout mapBox;
-  View speedBox, recenterBtn, gearBtn, streetBar;
+  View speedBox, recenterBtn, gearBtn, streetBar, destinationBar;
+  TextView routeSummary, clearRoute, startGuidance;
+  String destinationName, destinationPlaceId;
+  com.google.android.gms.maps.model.LatLng destinationPoint;
+  View destinationSearch;
+  Runnable stopDestinationSearch;
+  View locationCard;
+  TextView locationTitle, locationDetails;
+  boolean showLocationCard;
+  com.google.android.gms.maps.model.Polyline routeLine;
+  com.google.android.gms.maps.model.Marker routeDestination;
+  int routeRequest;
+  View osmAttribution;
   int mapOffsetY;
+  com.google.android.gms.maps.MapView googleView;
+  com.google.android.gms.maps.GoogleMap googleMap;
+  boolean googleLoaded, offlinePreview;
+
+  void addGoogleMap(FrameLayout box) {
+    if (!BuildConfig.GOOGLE_MAPS_CONFIGURED ||
+        com.google.android.gms.common.GoogleApiAvailability.getInstance()
+            .isGooglePlayServicesAvailable(this) != com.google.android.gms.common.ConnectionResult.SUCCESS) return;
+    googleView = new com.google.android.gms.maps.MapView(this);
+    googleView.onCreate(null);
+    box.addView(googleView, 0, new FrameLayout.LayoutParams(-1, -1));
+    googleView.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+      if (googleMap != null) googleMap.setPadding(dp(12), (b - t) * 2 / 5, dp(12), dp(78));
+    });
+    googleView.getMapAsync(ready -> {
+      if (googleView == null) return;
+      googleMap = ready;
+      ready.setTrafficEnabled(true);
+      ready.getUiSettings().setMapToolbarEnabled(false);
+      ready.getUiSettings().setTiltGesturesEnabled(false);
+      ready.getUiSettings().setMyLocationButtonEnabled(false);
+      updateGoogleLocationDot();
+      ready.setOnMyLocationClickListener(location -> openCurrentLocation());
+      ready.setPadding(dp(12), googleView.getHeight() * 2 / 5, dp(12), dp(78));
+      ready.setOnCameraMoveStartedListener(reason -> {
+        if (googleLoaded && reason == com.google.android.gms.maps.GoogleMap.OnCameraMoveStartedListener.REASON_GESTURE)
+          following = false;
+      });
+      if (lastLoc == null) ready.moveCamera(com.google.android.gms.maps.CameraUpdateFactory.newLatLngZoom(
+          new com.google.android.gms.maps.model.LatLng(20, 0), 4));
+      else updateGooglePosition(lastLoc, true);
+      ready.setOnMapLoadedCallback(() -> {
+        if (googleView == null) return;
+        googleLoaded = true;
+        updateMapVisibility();
+      });
+    });
+  }
+
+  void updateMapVisibility() {
+    if (googleView == null) return;
+    boolean showGoogle = googleLoaded && areaBox == null && !offlinePreview;
+    map.setVisibility(showGoogle ? View.INVISIBLE : View.VISIBLE);
+    osmAttribution.setVisibility(showGoogle ? View.GONE : View.VISIBLE);
+    streetBar.setVisibility(!showGoogle && areaBox == null ? View.VISIBLE : View.GONE);
+    destinationBar.setVisibility(showGoogle && destinationSearch == null ? View.VISIBLE : View.GONE);
+    locationCard.setVisibility(showGoogle && showLocationCard && destinationSearch == null ? View.VISIBLE : View.GONE);
+    googleView.setVisibility(areaBox == null && !offlinePreview ? View.VISIBLE : View.INVISIBLE);
+  }
+
+  void updateGooglePosition(Location location, boolean recenter) {
+    if (googleMap == null || location == null) return;
+    com.google.android.gms.maps.model.LatLng point =
+        new com.google.android.gms.maps.model.LatLng(location.getLatitude(), location.getLongitude());
+    if (recenter || following) {
+      com.google.android.gms.maps.model.CameraPosition current = googleMap.getCameraPosition();
+      float zoom = recenter || current.zoom < 10 ? 16.5f : current.zoom;
+      float bearing = headingOk ? heading : current.bearing;
+      googleMap.moveCamera(com.google.android.gms.maps.CameraUpdateFactory.newCameraPosition(
+          new com.google.android.gms.maps.model.CameraPosition(point, zoom, 0, bearing)));
+    }
+  }
+
+  void updateGoogleLocationDot() {
+    if (googleMap == null) return;
+    boolean enabled = hasFix &&
+        (checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+         checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED);
+    if (googleMap.isMyLocationEnabled() != enabled) googleMap.setMyLocationEnabled(enabled);
+  }
+
+  void openCurrentLocation() {
+    showLocationCard = true;
+    refreshCurrentLocation();
+    updateMapVisibility();
+  }
+
+  void refreshCurrentLocation() {
+    if (!showLocationCard) return;
+    locationTitle.setText(hasFix || lastLoc == null ? R.string.map_my_location : R.string.map_last_location);
+    if (lastLoc == null) {
+      locationDetails.setText(street.getText());
+    } else if (streetOkLoc != null && lastLoc.distanceTo(streetOkLoc) <= 150) {
+      locationDetails.setText(street.getText());
+    } else {
+      locationDetails.setText(getString(R.string.map_location_coordinates,
+          lastLoc.getLatitude(), lastLoc.getLongitude()));
+    }
+  }
 
   View buildMap() {
     FrameLayout box = new FrameLayout(this);
@@ -1378,6 +1534,7 @@ public class Home extends Activity {
     // map data attribution (required by the OpenStreetMap license)
     TextView attr = text(10, 0xCCFFFFFF, "sans-serif");
     attr.setText(R.string.osm_attribution);
+    osmAttribution = attr;
     attr.setPadding(dp(8), dp(3), dp(8), dp(3));
     GradientDrawable ab = new GradientDrawable();
     ab.setColor(0x80000000);
@@ -1386,6 +1543,7 @@ public class Home extends Activity {
     FrameLayout.LayoutParams al = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
     al.setMargins(dp(14), dp(14), 0, 0);
     box.addView(attr, al);
+    addGoogleMap(box);
 
     // offline map download in progress (tap to cancel)
     dlChip = text(13, TXT, "sans-serif-medium");
@@ -1426,6 +1584,7 @@ public class Home extends Activity {
     // re-center on the car
     ImageView rc = new ImageView(this);
     rc.setImageDrawable(new Target());
+    rc.setContentDescription(getString(R.string.map_my_location));
     rc.setPadding(dp(14), dp(14), dp(14), dp(14));
     GradientDrawable rb = new GradientDrawable();
     rb.setShape(GradientDrawable.OVAL);
@@ -1434,6 +1593,10 @@ public class Home extends Activity {
     rc.setElevation(dp(4));
     rc.setOnClickListener(v -> {
       following = true;
+      offlinePreview = false;
+      updateMapVisibility();
+      updateGooglePosition(lastLoc, true);
+      if (googleLoaded) openCurrentLocation();
       map.getController().setZoom(16.5);
       if (lastLoc != null) map.getController().animateTo(new GeoPoint(lastLoc));
       if (headingOk) rotateMap(-heading);
@@ -1499,7 +1662,333 @@ public class Home extends Activity {
     bl.setMargins(dp(14), 0, dp(14), dp(14));
     box.addView(bar, bl);
     streetBar = bar;
+
+    LinearLayout destinations = new LinearLayout(this);
+    destinations.setGravity(Gravity.CENTER_VERTICAL);
+    destinations.setPadding(dp(16), 0, dp(16), 0);
+    destinations.setBackground(navigationCard());
+    destinations.setElevation(dp(6));
+    routeSummary = text(17, TXT, "sans-serif-medium");
+    routeSummary.setText(R.string.destination_search);
+    routeSummary.setSingleLine(true);
+    routeSummary.setEllipsize(TextUtils.TruncateAt.END);
+    routeSummary.setGravity(Gravity.CENTER_VERTICAL);
+    routeSummary.setOnClickListener(v -> searchDestination());
+    destinations.addView(routeSummary, new LinearLayout.LayoutParams(0, -1, 1));
+    clearRoute = text(16, MUTED, "sans-serif-medium");
+    clearRoute.setText(R.string.destination_clear);
+    clearRoute.setGravity(Gravity.CENTER);
+    clearRoute.setPadding(dp(12), 0, 0, 0);
+    clearRoute.setVisibility(View.GONE);
+    clearRoute.setOnClickListener(v -> {
+      resetRoute();
+      following = true;
+      updateGooglePosition(lastLoc, true);
+    });
+    destinations.addView(clearRoute, new LinearLayout.LayoutParams(-2, -1));
+    startGuidance = text(16, Color.WHITE, "sans-serif-medium");
+    startGuidance.setGravity(Gravity.CENTER);
+    startGuidance.setPadding(dp(16), 0, dp(16), 0);
+    GradientDrawable startBackground = new GradientDrawable();
+    startBackground.setColor(0xFF2563EB);
+    startBackground.setCornerRadius(dp(12));
+    startGuidance.setBackground(startBackground);
+    startGuidance.setOnClickListener(v -> guidance.start(destinationName, destinationPlaceId, destinationPoint));
+    startGuidance.setVisibility(View.GONE);
+    LinearLayout.LayoutParams startLayout = new LinearLayout.LayoutParams(-2, dp(48));
+    startLayout.setMarginStart(dp(12));
+    destinations.addView(startGuidance, startLayout);
+    press(startGuidance);
+    FrameLayout.LayoutParams destinationLayout = new FrameLayout.LayoutParams(-1, dp(60), Gravity.BOTTOM);
+    destinationLayout.setMargins(dp(14), 0, dp(14), dp(14));
+    box.addView(destinations, destinationLayout);
+    destinationBar = destinations;
+    destinationBar.setVisibility(View.GONE);
+
+    LinearLayout location = new LinearLayout(this);
+    location.setGravity(Gravity.CENTER_VERTICAL);
+    location.setPadding(dp(16), dp(8), dp(6), dp(8));
+    location.setBackground(navigationCard());
+    location.setElevation(dp(6));
+    LinearLayout readout = new LinearLayout(this);
+    readout.setOrientation(LinearLayout.VERTICAL);
+    locationTitle = text(13, MUTED, "sans-serif-medium");
+    readout.addView(locationTitle);
+    locationDetails = text(16, TXT, "sans-serif-medium");
+    locationDetails.setMaxLines(2);
+    locationDetails.setEllipsize(TextUtils.TruncateAt.END);
+    readout.addView(locationDetails);
+    location.addView(readout, new LinearLayout.LayoutParams(0, -2, 1));
+    TextView dismiss = text(24, TXT, "sans-serif");
+    dismiss.setText("\u00D7");
+    dismiss.setContentDescription(getString(R.string.close));
+    dismiss.setGravity(Gravity.CENTER);
+    dismiss.setOnClickListener(v -> {
+      showLocationCard = false;
+      updateMapVisibility();
+    });
+    press(dismiss);
+    location.addView(dismiss, new LinearLayout.LayoutParams(dp(44), dp(48)));
+    FrameLayout.LayoutParams locationLayout = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP);
+    locationLayout.setMarginStart(dp(14));
+    locationLayout.setMarginEnd(dp(128));
+    locationLayout.topMargin = dp(14);
+    box.addView(location, locationLayout);
+    locationCard = location;
+    locationCard.setVisibility(View.GONE);
     return box;
+  }
+
+  GradientDrawable navigationCard() {
+    GradientDrawable card = new GradientDrawable();
+    card.setColor(0xFF111827);
+    card.setCornerRadius(dp(20));
+    card.setStroke(dp(1), 0xFF334155);
+    return card;
+  }
+
+  void searchDestination() {
+    if (destinationSearch != null) return;
+
+    LinearLayout panel = new LinearLayout(this);
+    panel.setOrientation(LinearLayout.VERTICAL);
+    panel.setPadding(dp(12), dp(8), dp(12), dp(8));
+    panel.setBackground(navigationCard());
+    panel.setElevation(dp(12));
+    panel.setClickable(true);
+
+    LinearLayout controls = new LinearLayout(this);
+    controls.setGravity(Gravity.CENTER_VERTICAL);
+    panel.addView(controls, new LinearLayout.LayoutParams(-1, dp(48)));
+    EditText input = new EditText(this);
+    input.setSingleLine(true);
+    input.setTextColor(TXT);
+    input.setHintTextColor(MUTED);
+    input.setTextSize(16);
+    input.setHint(R.string.destination_hint);
+    input.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFF64748B));
+    input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+        | android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+    controls.addView(input, new LinearLayout.LayoutParams(0, -1, 1));
+
+    TextView directions = text(14, Color.WHITE, "sans-serif-medium");
+    directions.setText(R.string.destination_directions);
+    directions.setGravity(Gravity.CENTER);
+    directions.setPadding(dp(12), 0, dp(12), 0);
+    GradientDrawable action = new GradientDrawable();
+    action.setColor(0xFF2563EB);
+    action.setCornerRadius(dp(12));
+    directions.setBackground(action);
+    LinearLayout.LayoutParams actionLayout = new LinearLayout.LayoutParams(-2, dp(40));
+    actionLayout.setMarginStart(dp(8));
+    controls.addView(directions, actionLayout);
+    press(directions);
+
+    TextView close = text(24, TXT, "sans-serif");
+    close.setText("\u00D7");
+    close.setContentDescription(getString(android.R.string.cancel));
+    close.setGravity(Gravity.CENTER);
+    close.setOnClickListener(v -> closeDestinationSearch());
+    controls.addView(close, new LinearLayout.LayoutParams(dp(44), -1));
+    press(close);
+
+    TextView status = text(14, MUTED, "sans-serif");
+    status.setPadding(dp(6), dp(8), dp(6), 0);
+    status.setVisibility(View.GONE);
+    panel.addView(status);
+    TextView source = text(12, Color.WHITE, "sans-serif");
+    source.setText(R.string.destination_google_attribution);
+    source.setPadding(dp(6), dp(8), 0, dp(4));
+    source.setVisibility(View.GONE);
+    panel.addView(source);
+
+    android.widget.ListView suggestions = new android.widget.ListView(this);
+    suggestions.setVisibility(View.GONE);
+    suggestions.setDivider(new android.graphics.drawable.ColorDrawable(0xFF334155));
+    suggestions.setDividerHeight(dp(1));
+    panel.addView(suggestions, new LinearLayout.LayoutParams(-1, dp(144)));
+    android.widget.ArrayAdapter<PlaceSuggestions.Place> results = new android.widget.ArrayAdapter<>(
+        this, android.R.layout.simple_list_item_1) {
+      @Override public View getView(int position, View recycled, android.view.ViewGroup parent) {
+        TextView row = (TextView) super.getView(position, recycled, parent);
+        row.setTextColor(TXT);
+        row.setTextSize(15);
+        row.setMaxLines(2);
+        row.setEllipsize(TextUtils.TruncateAt.END);
+        return row;
+      }
+    };
+    suggestions.setAdapter(results);
+    suggestions.setOnItemClickListener((parent, view, index, id) -> {
+      PlaceSuggestions.Place place = results.getItem(index);
+      submitDestination(place.label, place.id);
+    });
+
+    java.util.concurrent.ExecutorService searchWorker = java.util.concurrent.Executors.newSingleThreadExecutor();
+    class SuggestionWatcher implements android.text.TextWatcher {
+      Runnable pending;
+      java.util.concurrent.Future<?> active;
+      int generation;
+      boolean denied;
+
+      @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+      @Override public void afterTextChanged(android.text.Editable s) {}
+      @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+        cancelPending();
+        int request = ++generation;
+        results.clear();
+        suggestions.setVisibility(View.GONE);
+        source.setVisibility(View.GONE);
+        if (denied) return;
+        status.setVisibility(View.GONE);
+        String query = s.toString().trim();
+        if (query.length() < 3) return;
+        Location nearby = lastLoc == null ? null : new Location(lastLoc);
+        pending = () -> active = searchWorker.submit(() -> {
+          try {
+            java.util.List<PlaceSuggestions.Place> places =
+                PlaceSuggestions.search(getApplicationContext(), query, nearby);
+            ui.post(() -> {
+              if (destinationSearch != panel || request != generation) return;
+              results.addAll(places);
+              suggestions.setVisibility(places.isEmpty() ? View.GONE : View.VISIBLE);
+              source.setVisibility(places.isEmpty() ? View.GONE : View.VISIBLE);
+              if (places.isEmpty()) showStatus(R.string.destination_no_suggestions);
+            });
+          } catch (Exception error) {
+            android.util.Log.w("PlaceSuggestions", "Lookup failed: " + error.getClass().getSimpleName());
+            ui.post(() -> {
+              if (destinationSearch != panel || request != generation) return;
+              denied = error instanceof GoogleMapsRequest.AccessDenied;
+              showStatus(denied ? R.string.destination_places_disabled : R.string.destination_suggestions_failed);
+            });
+          }
+        });
+        ui.postDelayed(pending, 400);
+      }
+
+      void showStatus(int message) {
+        status.setText(message);
+        status.setVisibility(View.VISIBLE);
+      }
+      void cancelPending() {
+        if (pending != null) ui.removeCallbacks(pending);
+        if (active != null) active.cancel(true);
+      }
+    }
+    SuggestionWatcher watcher = new SuggestionWatcher();
+    input.addTextChangedListener(watcher);
+    stopDestinationSearch = () -> {
+      watcher.cancelPending();
+      input.removeTextChangedListener(watcher);
+      searchWorker.shutdownNow();
+    };
+    directions.setOnClickListener(v -> {
+      String query = input.getText().toString().trim();
+      if (query.isEmpty()) {
+        input.setError(getString(R.string.destination_hint));
+        return;
+      }
+      submitDestination(query, null);
+    });
+    input.setOnEditorActionListener((v, actionId, event) -> {
+      if (actionId != android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) return false;
+      directions.performClick();
+      return true;
+    });
+
+    destinationSearch = panel;
+    FrameLayout.LayoutParams placement = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP);
+    placement.setMargins(dp(14), dp(14), dp(14), 0);
+    mapBox.addView(panel, placement);
+    speedBox.setVisibility(View.GONE);
+    updateMapVisibility();
+    input.requestFocus();
+    input.post(() -> {
+      if (destinationSearch == panel) ((android.view.inputmethod.InputMethodManager)
+          getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(input, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+    });
+  }
+
+  void closeDestinationSearch() {
+    if (destinationSearch == null) return;
+    hideKeyboard();
+    stopDestinationSearch.run();
+    mapBox.removeView(destinationSearch);
+    destinationSearch = null;
+    stopDestinationSearch = null;
+    speedBox.setVisibility(areaBox == null ? View.VISIBLE : View.GONE);
+    updateMapVisibility();
+  }
+
+  void submitDestination(String query, String placeId) {
+    if (!hasFix || lastLoc == null) {
+      Toast.makeText(this, R.string.destination_wait_gps, Toast.LENGTH_SHORT).show();
+      return;
+    }
+    closeDestinationSearch();
+    requestRoute(query, placeId, new Location(lastLoc));
+  }
+
+  void resetRoute() {
+    if (guidance.pending()) guidance.finish(0);
+    routeRequest++;
+    if (routeLine != null) routeLine.remove();
+    if (routeDestination != null) routeDestination.remove();
+    routeLine = null;
+    routeDestination = null;
+    destinationPoint = null;
+    destinationName = destinationPlaceId = null;
+    updateStartGuidance();
+    routeSummary.setText(R.string.destination_search);
+    clearRoute.setVisibility(View.GONE);
+  }
+
+  void updateStartGuidance() {
+    if (startGuidance == null) return;
+    startGuidance.setVisibility(destinationPoint != null ? View.VISIBLE : View.GONE);
+    startGuidance.setEnabled(!guidance.pending());
+    startGuidance.setText(guidance.pending() ? R.string.guidance_starting : R.string.guidance_start);
+  }
+
+  void requestRoute(String query, String placeId, Location origin) {
+    resetRoute();
+    int request = routeRequest;
+    routeSummary.setText(R.string.destination_loading);
+    clearRoute.setVisibility(View.VISIBLE);
+    new Thread(() -> {
+      try {
+        DrivingRoute route = DrivingRoute.fetch(this, origin, query, placeId);
+        ui.post(() -> {
+          if (isDestroyed() || routeRequest != request) return;
+          routeLine = googleMap.addPolyline(new com.google.android.gms.maps.model.PolylineOptions()
+              .addAll(route.points).color(0xFF2563EB).width(dp(6)));
+          destinationPoint = route.points.get(route.points.size() - 1);
+          destinationName = query;
+          destinationPlaceId = placeId;
+          routeDestination = googleMap.addMarker(new com.google.android.gms.maps.model.MarkerOptions()
+              .position(destinationPoint).title(query));
+          updateStartGuidance();
+          routeSummary.setText(getString(R.string.destination_summary, query, route.meters / 1000.0,
+              Math.max(1, Math.round(route.seconds / 60.0))));
+          if (destinationBar.isShown()) {
+            following = false;
+            com.google.android.gms.maps.model.LatLngBounds.Builder bounds =
+                new com.google.android.gms.maps.model.LatLngBounds.Builder();
+            for (com.google.android.gms.maps.model.LatLng point : route.points) bounds.include(point);
+            googleMap.animateCamera(com.google.android.gms.maps.CameraUpdateFactory.newLatLngBounds(bounds.build(), dp(24)));
+          }
+        });
+      } catch (Exception error) {
+        android.util.Log.w("DrivingRoute", "Route request failed: " + error.getClass().getSimpleName());
+        ui.post(() -> {
+          if (isDestroyed() || routeRequest != request) return;
+          resetRoute();
+          Toast.makeText(this, error instanceof GoogleMapsRequest.AccessDenied ? R.string.destination_api_disabled
+              : R.string.destination_route_failed, Toast.LENGTH_LONG).show();
+        });
+      }
+    }).start();
   }
 
   View buildMedia() {
@@ -1842,6 +2331,9 @@ public class Home extends Activity {
       show.setOnClickListener(v -> {
         if (settingsDlg != null) settingsDlg.dismiss();
         following = false;
+        closeDestinationSearch();
+        offlinePreview = true;
+        updateMapVisibility();
         map.zoomToBoundingBox(new BoundingBox(a.north, a.east, a.south, a.west), true, dp(30));
       });
       row.addView(show);
@@ -1971,6 +2463,7 @@ public class Home extends Activity {
 
   void startAreaPicker() {
     if (areaBox != null || dlArea != null) return;
+    closeDestinationSearch();
     showPage(0);
     following = false;
     if (rotAnim != null) rotAnim.cancel();
@@ -1981,6 +2474,7 @@ public class Home extends Activity {
     areaName = null;
 
     areaBox = new FrameLayout(this);
+    updateMapVisibility();
     areaFrame = new AreaFrame(this);
     areaBox.addView(areaFrame, new FrameLayout.LayoutParams(-1, -1));
 
@@ -2092,9 +2586,12 @@ public class Home extends Activity {
     map.removeMapListener(areaListener);
     mapBox.removeView(areaBox);
     areaBox = null;
+    offlinePreview = false;
     for (View v : new View[]{speedBox, recenterBtn, gearBtn, streetBar}) v.setVisibility(View.VISIBLE);
+    updateMapVisibility();
     map.setMapCenterOffset(0, mapOffsetY);
     following = true;
+    updateGooglePosition(lastLoc, true);
     if (lastLoc != null) { map.getController().setZoom(16.5); map.getController().setCenter(new GeoPoint(lastLoc)); }
     if (headingOk) rotateMap(-heading);
   }
@@ -2388,7 +2885,15 @@ public class Home extends Activity {
     @Override public void onLocationChanged(Location l) { onLocation(l); }
     @Override public void onStatusChanged(String p, int s, Bundle e) {}
     @Override public void onProviderEnabled(String p) { if (!hasFix) { streetLabel.setText(gpsLabel()); if (lastLoc == null) street.setText(R.string.searching_gps); } }
-    @Override public void onProviderDisabled(String p) { hasFix = false; lastMps = -1; speedNum.setText("--"); streetLabel.setText(R.string.gps_off_label); }
+    @Override public void onProviderDisabled(String p) {
+      hasFix = false;
+      lastMps = -1;
+      speedNum.setText("--");
+      streetLabel.setText(R.string.gps_off_label);
+      if (lastLoc == null) street.setText(R.string.gps_off);
+      updateGoogleLocationDot();
+      refreshCurrentLocation();
+    }
   };
 
   /** true after the first real GPS fix (the saved position does not count). */
@@ -2438,6 +2943,8 @@ public class Home extends Activity {
   /** Shows the saved position without pretending it is current: speed stays "--" and it is not used for the heading. */
   void showSavedLoc(Location l) {
     lastLoc = l;
+    refreshCurrentLocation();
+    updateGooglePosition(l, true);
     me.set(l, Float.NaN);
     zoomInIfWorld();
     map.getController().setCenter(new GeoPoint(l));
@@ -2454,6 +2961,8 @@ public class Home extends Activity {
     boolean first = !hasFix;
     hasFix = true;
     lastLoc = l;
+    updateGoogleLocationDot();
+    refreshCurrentLocation();
     saveLoc(l);
     if (first) { streetLabel.setText(R.string.you_are_on); zoomInIfWorld(); }
     float dist = prevLoc == null ? 0 : prevLoc.distanceTo(l);
@@ -2474,6 +2983,7 @@ public class Home extends Activity {
     float moved = mapLoc == null ? Float.MAX_VALUE : mapLoc.distanceTo(l);
     if (moved >= 4) {
       mapLoc = l;
+      updateGooglePosition(l, false);
       me.set(l, headingOk ? heading : Float.NaN);
       if (following) {
         GeoPoint gp = new GeoPoint(l);
@@ -2568,6 +3078,7 @@ public class Home extends Activity {
         if (!txt.equals(offlineShown)) { street.setText(txt); offlineShown = txt; }
         setIfChanged(streetLabel, hasFix ? getString(R.string.you_are_on) : gpsLabel());
         streetOkLoc = lastLoc;
+        refreshCurrentLocation();
         return;
       }
     }
@@ -2601,6 +3112,7 @@ public class Home extends Activity {
         street.setText(r);
         streetLabel.setText(hasFix ? getString(R.string.you_are_on) : gpsLabel());
         streetOkLoc = at;
+        refreshCurrentLocation();
       });
     }).start();
   }
@@ -2722,7 +3234,19 @@ public class Home extends Activity {
     f.addAction(android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED);
     f.addAction(android.bluetooth.BluetoothDevice.ACTION_ACL_DISCONNECTED);
     f.addAction(LocationManager.MODE_CHANGED_ACTION);
-    registerReceiver(netBt, f);
+    if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(netBt, f, RECEIVER_EXPORTED);
+    else registerReceiver(netBt, f);
+    readConnectedBluetoothDevices();
+    updateStatus();
+  }
+
+  boolean canReadBluetooth() {
+    return android.os.Build.VERSION.SDK_INT < 31 ||
+        checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED;
+  }
+
+  void readConnectedBluetoothDevices() {
+    if (!canReadBluetooth()) return;
     // devices connected before the launcher started: ask each audio/phone profile
     android.bluetooth.BluetoothAdapter ad = android.bluetooth.BluetoothAdapter.getDefaultAdapter();
     if (ad != null && ad.isEnabled()) {
@@ -2730,16 +3254,17 @@ public class Home extends Activity {
         try {
           ad.getProfileProxy(this, new android.bluetooth.BluetoothProfile.ServiceListener() {
             @Override public void onServiceConnected(int p, android.bluetooth.BluetoothProfile proxy) {
-              for (android.bluetooth.BluetoothDevice d : proxy.getConnectedDevices()) btNames.add(btName(d));
-              ad.closeProfileProxy(p, proxy);
-              ui.post(Home.this::updateStatus);
+              try {
+                for (android.bluetooth.BluetoothDevice d : proxy.getConnectedDevices()) btNames.add(btName(d));
+                ad.closeProfileProxy(p, proxy);
+                ui.post(Home.this::updateStatus);
+              } catch (SecurityException ignored) {}
             }
             @Override public void onServiceDisconnected(int p) {}
           }, prof);
         } catch (Exception ignored) {}
       }
     }
-    updateStatus();
   }
 
   String btName(android.bluetooth.BluetoothDevice d) {
