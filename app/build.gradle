@@ -4,9 +4,6 @@ plugins { id 'com.android.application' }
 //   KESHCAR_KEYSTORE=/path/to/release.jks KESHCAR_KEYSTORE_PASSWORD=... KESHCAR_KEY_ALIAS=... [KESHCAR_KEY_PASSWORD=...]
 // Without them, `assembleRelease` produces an unsigned APK (sign it yourself with apksigner).
 def ks = System.getenv('KESHCAR_KEYSTORE')
-def mapsKey = providers.environmentVariable('MAPS_API_KEY').orElse(
-    providers.fileContents(rootProject.layout.projectDirectory.file('../.apikey')).asText
-).getOrElse('').trim()
 
 android {
   namespace 'io.github.kesh2k.keshcar'
@@ -17,12 +14,8 @@ android {
     targetSdk 36
     versionCode 5
     versionName '1.2.0'
-    manifestPlaceholders = [googleMapsApiKey: mapsKey]
-    buildConfigField 'boolean', 'GOOGLE_MAPS_CONFIGURED', Boolean.toString(!mapsKey.isEmpty())
   }
-  buildFeatures { buildConfig true }
   compileOptions {
-    coreLibraryDesugaringEnabled true
     sourceCompatibility JavaVersion.VERSION_17
     targetCompatibility JavaVersion.VERSION_17
   }
@@ -49,7 +42,4 @@ android {
 
 dependencies {
   implementation 'org.osmdroid:osmdroid-android:6.1.20'
-  implementation 'com.google.android.libraries.navigation:navigation:7.9.1'
-  implementation 'com.google.android.gms:play-services-base:18.5.0'
-  coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs_nio:2.1.5'
 }
