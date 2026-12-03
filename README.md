@@ -93,8 +93,8 @@ adb shell appops set $P SYSTEM_ALERT_WINDOW allow   # optional
 
 ### Using it
 
-- Tap **Navigation** or **Dashboard** at the top of the sidebar to switch the center view. Drag the map to pan it.
-  A slow drag or two fingers moves/zooms the map as usual.
+- Tap **Navigation** at the top of the sidebar to open the in-app map across the content area. Tap **Dashboard** to return. Drag the map to pan it.
+
 - **Long-press** a sidebar icon to change or remove it; tap the dots grid at the bottom for all apps.
 - **Long-press the clock** to open the system settings.
 - On "My car", tap **Edit** (or long-press the car) to set its name and details and pick a photo from the gallery.
@@ -102,6 +102,14 @@ adb shell appops set $P SYSTEM_ALERT_WINDOW allow   # optional
 - Tap the weather tile to refresh it; tap the music card to open the player.
 - Tap the **cog** on the map for Settings: units (km/h or mph), offline maps, map server and the offline street file.
 - **Long-press the street bar** to import an offline street file (see below).
+
+### Google navigation
+
+Tap **Navigation** and use the search field at the top left. Recent destinations show when you open the field and filter as you type. To look up a new place or address, press **Search**. Select a result to preview the route, then tap **Start** for voice guidance, automatic rerouting, and a camera that follows the car. You can also use **Pick on map**. Search uses Android's geocoder, and history is stored on the device. Long-press the Navigation button in the dock for the separate OpenStreetMap and offline map controls.
+
+Put an Android Google Maps Platform API key in the workspace root's ignored `.apikey` file, or set `XTRAIL_GOOGLE_MAPS_KEY` in the build shell. In Google Cloud, enable billing and **Navigation SDK**, and restrict the key to the Android package `io.github.kesh2k.keshcar` and your APK signing certificate's SHA-1. The device needs Google Play services and precise location permission. Rebuild with `make apk` for manual installation or `make reload-pixel7` for the Pixel 7 emulator.
+
+The launcher checks its local budget before loading a destination and stops at **800 requests over the current and preceding 31 UTC dates**. Starting guidance for a preview uses the existing route. Google manages GPS, traffic updates and rerouting during guidance. The local counter survives updates and restarts, and resets if app data is cleared. Other apps and devices are outside this count.
 
 ## Offline maps
 

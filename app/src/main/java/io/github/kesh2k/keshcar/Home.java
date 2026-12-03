@@ -157,6 +157,7 @@ public class Home extends Activity {
 
   @Override protected void onStart() {
     super.onStart();
+    navigation.onStart();
     IntentFilter f = new IntentFilter(Intent.ACTION_TIME_TICK);
     f.addAction(Intent.ACTION_TIME_CHANGED);
     f.addAction(Intent.ACTION_TIMEZONE_CHANGED);
@@ -178,22 +179,25 @@ public class Home extends Activity {
     super.onResume();
     immersive();
     map.onResume();
-    if (page == PAGE_EXTERNAL_MAP && !isInMultiWindowMode()) showPage(PAGE_DASHBOARD);
+    navigation.onResume();
     updateLocationTile();
     updateSpotifyAvailability();
   }
 
   @Override protected void onPause() {
+    navigation.onPause();
     map.onPause();
     super.onPause();
   }
 
   @Override protected void onDestroy() {
+    navigation.close();
     tripIo.shutdown();
     super.onDestroy();
   }
 
   @Override protected void onStop() {
+    navigation.onStop();
     super.onStop();
     stopObd();
     try { unregisterReceiver(tick); } catch (Exception ignored) {}
@@ -205,6 +209,21 @@ public class Home extends Activity {
     getSharedPreferences("home", MODE_PRIVATE).edit().putLong("stopped_at", System.currentTimeMillis()).apply();
     if (tripLoaded) saveTrip();
     if (browser != null) { try { browser.disconnect(); } catch (Exception ignored) {} browser = null; }
+  }
+
+  @Override public void onConfigurationChanged(android.content.res.Configuration configuration) {
+    super.onConfigurationChanged(configuration);
+    navigation.onConfigurationChanged(configuration);
+  }
+
+  @Override protected void onSaveInstanceState(Bundle state) {
+    super.onSaveInstanceState(state);
+    navigation.onSaveInstanceState(state);
+  }
+
+  @Override public void onTrimMemory(int level) {
+    super.onTrimMemory(level);
+    if (navigation != null) navigation.onTrimMemory(level);
   }
 
   boolean askedLocation;
@@ -229,6 +248,7 @@ public class Home extends Activity {
       street.setText(R.string.searching_gps);
       streetLabel.setText(gpsLabel());
       startGps();
+      navigation.setActive(page == PAGE_MAP);
     }
   }
 
@@ -237,6 +257,8 @@ public class Home extends Activity {
   @Override public void onBackPressed() {
     if (drawer != null) closeDrawer();
     else if (areaBox != null) closeAreaPicker();
+    else if (page == PAGE_MAP && navigation.collapseSearch()) return;
+    else if (page != PAGE_DASHBOARD) showPage(PAGE_DASHBOARD);
   }
 
   @Override protected void onNewIntent(Intent i) {
@@ -248,8 +270,7 @@ public class Home extends Activity {
 
   @Override public void onMultiWindowModeChanged(boolean split, android.content.res.Configuration configuration) {
     super.onMultiWindowModeChanged(split, configuration);
-    if (!split && page == PAGE_EXTERNAL_MAP) showPage(PAGE_DASHBOARD);
-    else fitPanel();
+    fitPanel();
   }
 
   /** Sticky immersive mode: the system bars show up on a swipe and hide again by themselves. */
@@ -899,14 +920,13 @@ public class Home extends Activity {
     int w = root.getWidth(), h = root.getHeight();
     if (w == 0 || h == 0) return;
     LinearLayout.LayoutParams rp = (LinearLayout.LayoutParams) rightPanel.getLayoutParams();
-    boolean externalMap = page == PAGE_EXTERNAL_MAP;
-    if (!externalMap && (panelSize == PANEL_HIDDEN || (isInMultiWindowMode() && w < dp(600)))) {
+    if (page != PAGE_DASHBOARD || panelSize == PANEL_HIDDEN || (isInMultiWindowMode() && w < dp(600))) {
       rightPanel.setVisibility(View.GONE);
       return;
     }
     rightPanel.setVisibility(View.VISIBLE);
     int pw = panelSize == PANEL_AUTO ? Math.min(dp(470), Math.round(w * 0.25f)) : Math.round(w * panelSize / 100f);
-    pw = externalMap ? Math.max(1, w - dp(146)) : Math.max(pw, dp(220));
+    pw = Math.max(pw, dp(220));
     int innerH = h - dp(28);
     int quickH = dp(92);
     int mediaH = innerH - quickH - dp(14);
@@ -959,11 +979,9 @@ public class Home extends Activity {
     centerSwitch.setPadding(dp(8), dp(8), dp(8), dp(8));
     centerSwitch.setOnClickListener(v -> {
       if (areaBox != null) closeAreaPicker();
-      if (page == PAGE_DASHBOARD) openMapsSplit();
-      else showPage(PAGE_DASHBOARD);
+      showPage(page == PAGE_DASHBOARD ? PAGE_MAP : PAGE_DASHBOARD);
     });
     centerSwitch.setOnLongClickListener(v -> {
-      if (page != PAGE_DASHBOARD) return false;
       showPage(PAGE_OFFLINE_MAP);
       return true;
     });
@@ -987,20 +1005,22 @@ public class Home extends Activity {
 
   // ---------- center: Navigation or Dashboard ----------
 
-  static final int PAGE_OFFLINE_MAP = 0, PAGE_DASHBOARD = 1, PAGE_EXTERNAL_MAP = 2;
-  View mapPage, carPage, centerPanel;
+  static final int PAGE_MAP = 0, PAGE_DASHBOARD = 1, PAGE_OFFLINE_MAP = 2;
+  View mapPage, carPage;
+  GoogleNavigation navigation;
   ImageView centerSwitch;
   int page = PAGE_DASHBOARD;
   TextView tripKm, tripTime, tripMax, tripSince;
 
   View buildCenter() {
     FrameLayout center = new FrameLayout(this);
-    centerPanel = center;
     clip(center, dp(26));
     mapPage = buildMap();
     carPage = buildCar();
+    navigation = new GoogleNavigation(this);
     center.addView(mapPage, new FrameLayout.LayoutParams(-1, -1));
     center.addView(carPage, new FrameLayout.LayoutParams(-1, -1));
+    center.addView(navigation.panel, new FrameLayout.LayoutParams(-1, -1));
     showPage(page);
     return center;
   }
@@ -1008,28 +1028,14 @@ public class Home extends Activity {
   void showPage(int p) {
     page = p;
     boolean dashboard = page == PAGE_DASHBOARD;
-    centerPanel.setVisibility(page == PAGE_EXTERNAL_MAP ? View.GONE : View.VISIBLE);
     mapPage.setVisibility(page == PAGE_OFFLINE_MAP ? View.VISIBLE : View.GONE);
+    navigation.panel.setVisibility(page == PAGE_MAP ? View.VISIBLE : View.GONE);
     carPage.setVisibility(dashboard ? View.VISIBLE : View.GONE);
     centerSwitch.setImageDrawable(new CenterSwitchIcon(dashboard));
     centerSwitch.setContentDescription(getString(dashboard ? R.string.center_navigation : R.string.center_dashboard));
     if (dashboard) updateTrip();
+    navigation.setActive(page == PAGE_MAP);
     fitPanel();
-  }
-
-  void openMapsSplit() {
-    Intent maps = launchIntent("com.google.android.apps.maps", null);
-    if (maps == null) {
-      Toast.makeText(this, R.string.maps_app_missing, Toast.LENGTH_LONG).show();
-      return;
-    }
-    showPage(PAGE_EXTERNAL_MAP);
-    try {
-      startActivity(maps.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT));
-    } catch (android.content.ActivityNotFoundException | SecurityException error) {
-      showPage(PAGE_DASHBOARD);
-      Toast.makeText(this, R.string.maps_app_missing, Toast.LENGTH_LONG).show();
-    }
   }
 
   TextView carName, carDetails;
@@ -1413,6 +1419,13 @@ public class Home extends Activity {
   View speedBox, recenterBtn, gearBtn, streetBar;
   int mapOffsetY;
 
+  void followCar() {
+    following = true;
+    map.getController().setZoom(16.5);
+    if (lastLoc != null) map.getController().animateTo(new GeoPoint(lastLoc));
+    if (headingOk) rotateMap(-heading);
+  }
+
   View buildMap() {
     FrameLayout box = new FrameLayout(this);
     mapBox = box;
@@ -1494,12 +1507,7 @@ public class Home extends Activity {
     rb.setColor(0xF2FFFFFF);
     rc.setBackground(rb);
     rc.setElevation(dp(4));
-    rc.setOnClickListener(v -> {
-      following = true;
-      map.getController().setZoom(16.5);
-      if (lastLoc != null) map.getController().animateTo(new GeoPoint(lastLoc));
-      if (headingOk) rotateMap(-heading);
-    });
+    rc.setOnClickListener(v -> followCar());
     press(rc);
     FrameLayout.LayoutParams rcl = new FrameLayout.LayoutParams(dp(54), dp(54), Gravity.BOTTOM | Gravity.END);
     rcl.setMargins(0, 0, dp(18), dp(104));
@@ -1548,13 +1556,14 @@ public class Home extends Activity {
     st.setOnLongClickListener(v -> { pickStreets(); return true; });
     bar.addView(st, new LinearLayout.LayoutParams(0, -2, 1));
     TextView go = text(17, Color.WHITE, "sans-serif-medium");
-    go.setText(R.string.open_navigation);
+    go.setText(R.string.where_to);
     go.setGravity(Gravity.CENTER);
     go.setPadding(dp(22), 0, dp(22), 0);
     GradientDrawable gb = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[]{0xFFFF4D6D, 0xFFE11D48});
     gb.setCornerRadius(dp(16));
     go.setBackground(gb);
-    go.setOnClickListener(this::showNavigationApps);
+    go.setOnClickListener(v -> showPage(PAGE_MAP));
+    go.setOnLongClickListener(v -> { showNavigationApps(v); return true; });
     press(go);
     bar.addView(go, new LinearLayout.LayoutParams(-2, dp(52)));
     FrameLayout.LayoutParams bl = new FrameLayout.LayoutParams(-1, dp(76), Gravity.BOTTOM);
@@ -2564,6 +2573,7 @@ public class Home extends Activity {
       } else map.invalidate();
     }
     maybeStreet();
+    navigation.onLocation(l);
   }
 
   void recordTripSpeed(float speed) {
@@ -3271,16 +3281,9 @@ public class Home extends Activity {
       return;
     }
     android.widget.PopupMenu menu = new android.widget.PopupMenu(this, anchor);
-    if (maps != null) {
-      menu.getMenu().add(0, 1, 0, R.string.open_google_maps);
-      menu.getMenu().add(0, 2, 1, R.string.open_maps_split);
-    }
+    if (maps != null) menu.getMenu().add(0, 1, 0, R.string.open_google_maps);
     if (waze != null) menu.getMenu().add(0, 3, 2, R.string.open_waze);
     menu.setOnMenuItemClickListener(item -> {
-      if (item.getItemId() == 2) {
-        openMapsSplit();
-        return true;
-      }
       Intent intent = new Intent(item.getItemId() == 3 ? waze : maps);
       try {
         startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
